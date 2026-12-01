@@ -1,6 +1,7 @@
 /*
-Get RAP v3 cover on the daymet grid, for the years of the biomass datasets.
-Unmasked asset for flexible downstream use.
+Get RAP v3 biomass the daymet grid, for the years of the other biomass datasets.
+Unmasked asset for flexible downstream use. (cover also exportable, but not Unmasked
+at the moment)
 
 Author: Martin Holdrege
 Started: April 6, 2026
@@ -8,10 +9,9 @@ Started: April 6, 2026
 
 // params -------------------------------------------
 
-var exportCov = true;
-var exportBio = false; 
+var exportCov = false;
+var exportBio = true; 
 
-// var yearStart = 2000; // years corresponding to cover model training data
 var yearStart = 2019; // for woody data (corresponding to gedi data)
 var yearEnd = 2023;
 

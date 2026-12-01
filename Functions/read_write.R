@@ -337,10 +337,18 @@ read_maca_file <- function(
 #' `compute_scale_df()`.
 #'
 #' @param pred_vars Character vector of climate variable short names.
-#' @param lcmap_threshold Numeric; LCMAP fraction keep threshold.
-#' @param fire_threshold Numeric; MTBS fraction unburned threshold.
+#' Masks are the binary (0/1) exports from Cover/DataPrep/03_export_masks.js;
+#' they are returned as 1/NA. The fire mask is layer `year_<fire_year>` of the
+#' per-year 20-yr unburned mask. Herbaceous biomass (BiomassQuantity/DataPrep/
+#' 04_exports.js) already has the LCMAP and fire (year_2023) masks applied.
+#'
+#' @param lcmap_threshold Numeric; LCMAP fraction keep threshold (must match
+#'   an exported mask; currently only 0.9).
+#' @param fire_threshold Numeric; MTBS fraction unburned threshold (must match
+#'   an exported mask; currently only 0.9).
+#' @param fire_year Year of the fire mask layer (window fire_year-19 to
+#'   fire_year).
 #' @param root Root path for large files.
-#' @param years Character; year range for time-varying products.
 #' @param force_scale Logical; if TRUE, recompute scale_df even if cached.
 #'
 #' @return A named list with elements: `climate` (subset, unstandardized),
@@ -350,24 +358,31 @@ read_maca_file <- function(
 load_conus_rasters <- function(pred_vars = NULL,
                                lcmap_threshold = 0.9,
                                fire_threshold = 0.9,
+                               fire_year = 2023,
                                root = paths$large,
                                force_scale = FALSE,
                                epa_lev = 'L3',
                                cover_source = 'rap'
                                ) {
 
-  years = "2000-2023"
+  years <- "2019-2023" # years of the RAP biomass mean
   # file paths
   p_climate <- file.path(root, "Data_processed/BiomassQuantityData",
                          "DayMetData_allCONUS_2023ClimateValues_raster.tif")
+  # masks created in Cover/DataPrep/03_export_masks.js
   p_lcmap <- file.path(root, "Data_processed/masks",
-                       "LCMAP_fracKeep_1000m.tif")
+                       paste0("LCMAP_fracKeep_gte", lcmap_threshold * 100,
+                              "_1000m.tif"))
   p_fire <- file.path(root, "Data_processed/masks",
-                      paste0("MTBS_fracUnburned_", years, "_1000m.tif"))
+                      paste0("MTBS_fracUnburned_gte", fire_threshold * 100,
+                             "_20yr_2000-2024_1000m.tif"))
   
+  # created in BiomassQuantity/DataPrep/04_exports.js
   p_herb_bio <- file.path(root, "Data_processed/BiomassQuantityData/rap",
                           paste0("RAP_v3_herbaceousAGB_mask-Lcmap",
-                                 lcmap_threshold * 100, "_", years, "_1000m.tif"))
+                                 lcmap_threshold * 100, "-Fire",
+                                 fire_threshold * 100, "_", years,
+                                 "_1000m.tif"))
   p_gedi <- file.path(root, "Data_processed/BiomassQuantityData",
                       "GEDI_biomassRaster_onDayMetGrid.tif")
   p_fracNotForest <- file.path(root, "Data_processed/CoverData/rap",
@@ -386,7 +401,10 @@ load_conus_rasters <- function(pred_vars = NULL,
   
   r_climate <- read_climate_raster(p_climate)
   r_lcmap <- terra::rast(p_lcmap)
+  fire_lyr <- paste0("year_", fire_year)
   r_fire <- terra::rast(p_fire)
+  stopifnot(fire_lyr %in% names(r_fire))
+  r_fire <- r_fire[[fire_lyr]]
   
   r_region <- load_ecoregion_raster(epa_lev = epa_lev)
   
@@ -406,22 +424,12 @@ load_conus_rasters <- function(pred_vars = NULL,
     zero_tree = r_zero_tree, region = r_region)
   )
   
-  # masks
-  lcmap_lyr <- paste0("fracKeep_gte", lcmap_threshold * 100)
-  mask_lcmap <- if (lcmap_lyr %in% names(aligned$lcmap)) {
-    aligned$lcmap[[lcmap_lyr]]
-  } else {
-    message("LCMAP threshold layer missing, computing...")
-    aligned$lcmap[["fracKeep"]] >= lcmap_threshold
-  }
-  
-  fire_lyr <- paste0("fracUnburned_gte", fire_threshold * 100)
-  mask_fire <- if (fire_lyr %in% names(aligned$fire)) {
-    aligned$fire[[fire_lyr]]
-  } else {
-    message("Fire threshold layer missing, computing...")
-    aligned$fire[["fracUnburned"]] >= fire_threshold
-  }
+  # masks are 0/1 on disk; convert to 1/NA so terra::mask() works with or
+  # without maskvalues = 0
+  mask_lcmap <- terra::classify(aligned$lcmap, cbind(0, NA))
+  names(mask_lcmap) <- "lcmap_mask"
+  mask_fire <- terra::classify(aligned$fire, cbind(0, NA))
+  names(mask_fire) <- "fire_mask"
   
   if(is.null(pred_vars)) {
     pred_vars <- names(aligned$climate)
@@ -452,6 +460,7 @@ load_conus_rasters <- function(pred_vars = NULL,
                  herb_bio = p_herb_bio, gedi = p_gedi),
     params = list(lcmap_threshold = lcmap_threshold,
                   fire_threshold = fire_threshold,
+                  fire_year = fire_year,
                   pred_vars = pred_vars,
                   years = years,
                   cover_source = cover_source)
