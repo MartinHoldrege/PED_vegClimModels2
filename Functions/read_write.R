@@ -362,7 +362,7 @@ load_conus_rasters <- function(pred_vars = NULL,
                                root = paths$large,
                                force_scale = FALSE,
                                epa_lev = 'L3',
-                               cover_source = 'rap'
+                               cover_source = 'model'
                                ) {
 
   years <- "2019-2023" # years of the RAP biomass mean
@@ -546,38 +546,34 @@ compare_to_bigmap <- function(r_pred, rasters,
   )
 }
 
-#' Load modelled (GLM) cover raster
+#' Load modelled cover raster
 #'
-#' Loads a CONUS-wide raster of modelled vegetation cover by PFT.
-#' Returns a SpatRaster with band names matching the RAP cover convention
-#' (totalTreeCov, totalShrubCov, totalHerbaceousCov).
+#' Total tree, shrub and herbaceous cover from one version of the combined
+#' "all" cover model (`read_combined_all()`), with band names matching the RAP
+#' cover convention (totalTreeCov, totalShrubCov, totalHerbaceousCov).
+#' Converted from % to fractions (0-1), like the RAP cover in `load_cover()`.
 #'
-#' @param cover_source Character; identifier for the cover model version
-#'   (e.g., "glm_v01"). Used to construct the file path.
-#' @param cover_cols Character vector of required band names. The output
-#'   raster will have exactly these bands.
-#' @param root Character; root path for large files.
+#' @param vmc Version in `cover_specs$combined$all`, e.g. "m21.5".
+#' @param scenario Climate scenario, e.g. "current".
+#' @param specs The `cover_specs` list (Functions/models/cover_specs.R).
 #'
-#' @return A SpatRaster with named layers matching `cover_cols`.
+#' @return A SpatRaster with layers totalTreeCov, totalShrubCov,
+#'   totalHerbaceousCov.
 #' @export
-load_modeled_cover <- function(root = paths$large) {
-  
-  p <- file.path(root, "Data_processed/CoverData/finalAbsoluteCoverData.tif")
-  
-  stopifnot(file.exists(p))
-  
-  r <- terra::rast(p)
+load_modeled_cover <- function(vmc = "m25.51", scenario = "current",
+                               specs = cover_specs) {
+  r <- read_combined_all(vmc = vmc, scenario = scenario, specs = specs)
   
   lookup <- c(
-    "absTotalTree_CONUS" = "totalTreeCov",
-    "absShrub_CONUS" = "totalShrubCov",
-    "absTotalHerb_CONUS" = "totalHerbaceousCov"
+    "cover_tree" = "totalTreeCov",
+    "cover_shrub" = "totalShrubCov",
+    "cover_herbaceous" = "totalHerbaceousCov"
   )
   
   stopifnot(names(lookup) %in% names(r))
   r <- r[[names(lookup)]]
   names(r) <- lookup[names(r)]
-  r
+  r / 100
 }
 
 load_cover <- function(cover_source = c('rap', 'model'),
@@ -585,7 +581,7 @@ load_cover <- function(cover_source = c('rap', 'model'),
   cover_source = match.arg(cover_source)
   
   if(cover_source == 'model') {
-    return(load_modeled_cover(root = root))
+    return(load_modeled_cover())
   } else {
     years = "2000-2023"
     p_cover_herb <- file.path(root, "Data_processed/CoverData/rap",

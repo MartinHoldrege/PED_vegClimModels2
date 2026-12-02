@@ -31,11 +31,11 @@ walk(unique(unlist(dest)), dir.create, recursive = FALSE, showWarnings = FALSE)
 # patterns and their local destinations
 file_specs <- tribble(
   ~pattern,          ~local_dir,
-  "^LCMAP",          dest$lcmap,
-  "^MTBS",           dest$fire,
-  "^RAP_v\\d_cover",   dest$rap_cover,
-  "^RAP_v\\d_herb",    dest$rap_biomass,
-  "^RAP_v\\d_fracNotForest", dest$rap_cover
+  # "^LCMAP",          dest$lcmap,
+  # "^MTBS",           dest$fire,
+  # "^RAP_v\\d_cover",   dest$rap_cover,
+  "^RAP_v\\d_herb",    dest$rap_biomass
+  # "^RAP_v\\d_fracNotForest", dest$rap_cover
 )
 
 # list files on Drive -----------------------------------------------------

@@ -13,3 +13,4 @@ RnwWeave: Sweave
 LaTeX: pdfLaTeX
 
 UseNativePipeOperator: Yes
+LineEndingConversion: Posix
