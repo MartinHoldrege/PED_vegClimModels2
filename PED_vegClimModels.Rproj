@@ -12,5 +12,6 @@ Encoding: UTF-8
 RnwWeave: Sweave
 LaTeX: pdfLaTeX
 
-UseNativePipeOperator: Yes
 LineEndingConversion: Posix
+
+UseNativePipeOperator: Yes

@@ -347,15 +347,15 @@ source('Functions/models/predictors.R')
                                     blend_prop = 0.025) {
   ids <- list(forest = forest, zero_tree = zero_tree,
               tree_forest = tree_forest, tree_nonforest = tree_nonforest)
-  stopifnot(all(map_lgl(ids, \(x) setequal(names(x), c("vc", "vmc")))),
+  stopifnot(all(purrr::map_lgl(ids, \(x) setequal(names(x), c("vc", "vmc")))),
             blend_prop > 0, blend_prop < 0.5)
   list(
     components = tibble::tibble(
       component   = names(ids),
       cover_type  = c("classification", "classification", "cover", "cover"),
       cover_model = c("forest", "zero_tree", "tree_forest", "tree_nonforest"),
-      vc          = map_chr(ids, "vc"),
-      vmc         = map_chr(ids, "vmc")
+      vc          = purrr::map_chr(ids, "vc"),
+      vmc         = purrr::map_chr(ids, "vmc")
     ),
     blend_prop = blend_prop
   )
@@ -412,14 +412,14 @@ source('Functions/models/predictors.R')
                                     forb = c3,
                                     herbaceous = c3) {
   ids <- list(c3 = c3, c4 = c4, forb = forb, herbaceous = herbaceous)
-  stopifnot(all(map_lgl(ids, \(x) setequal(names(x), c("vc", "vmc")))))
+  stopifnot(all(purrr::map_lgl(ids, \(x) setequal(names(x), c("vc", "vmc")))))
   list(
     components = tibble::tibble(
       component   = names(ids),
       cover_type  = c("proportion", "proportion", "proportion", "cover"),
       cover_model = names(ids),
-      vc          = map_chr(ids, "vc"),
-      vmc         = map_chr(ids, "vmc")
+      vc          = purrr::map_chr(ids, "vc"),
+      vmc         = purrr::map_chr(ids, "vmc")
     )
   )
 }

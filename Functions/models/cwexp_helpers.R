@@ -432,7 +432,9 @@ predict_raster.cwexp_fit <- function(fit, rast,
   alpha <- fit$par$alpha
   B <- fit$par$B
   
-  required_layers <- c(x_cols, cover_cols)
+  # x_cols can be terms built from the predictors (e.g. "I(MAT^2)",
+  # "MAT:MAP"), so check for their base variables
+  required_layers <- c(extract_base_vars(x_cols), cover_cols)
   missing <- setdiff(required_layers, names(rast))
   if (length(missing) > 0) {
     stop("Missing layers in raster: ", paste(missing, collapse = ", "))
@@ -458,7 +460,7 @@ predict_raster.cwexp_fit <- function(fit, rast,
     
     # add predictor contributions
     for (p in seq_len(P)) {
-      eta_g <- eta_g + rast[[x_cols[p]]] * B[p, g]
+      eta_g <- eta_g + resolve_raster_layer(rast, x_cols[p]) * B[p, g]
     }
     
     sp_g <- r_softplus(eta_g)
@@ -569,8 +571,13 @@ fit_one_model_cwexp <- function(data, config, dll_en,
 
   # --- parallel setup ---
   if (use_parallel) {
+    # each worker holds its own copy of the data and TMB objects, so cap
+    # the number of workers to avoid running out of memory
+    max_workers <- if (is.null(config$cv$max_workers)) Inf else config$cv$max_workers
     workers <- min(config$cv$n_folds,
-                   parallel::detectCores(logical = FALSE))
+                   parallel::detectCores(logical = FALSE),
+                   max_workers)
+    cat("Using", workers, "parallel workers\n")
     plan(multisession, workers = workers)
   }
   

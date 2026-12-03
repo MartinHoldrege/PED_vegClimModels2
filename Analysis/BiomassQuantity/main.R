@@ -7,8 +7,8 @@ source('Functions/general.R')
 # params ------------------------------------------------------------------
 
 run_fit_model <- FALSE
-run_predict_rasters <- FALSE
-run_model_diagnostics <- TRUE
+run_predict_rasters <- TRUE
+run_model_diagnostics <- FALSE
 run_spatial_diagnostics <- FALSE
 run_model_comparison <-  FALSE
 run_explore_dat_samp <- FALSE
@@ -20,7 +20,7 @@ predict_native_only <- FALSE
 
 # with PFTs to fit model to?
 fit_woody = TRUE
-fit_herb = FALSE
+fit_herb = TRUE
 
 # simulation specific
 run_sim <- FALSE # simulate data
@@ -35,7 +35,7 @@ run_model_diagnostics_sim <- FALSE
 
 # repo updated to only work w/ separate herb/biomass models
 # meaning: vd >= d05, vp >= p04, and vm >= 0
-suffixes <- c('d08-p04.2-m13', 'd06-p04.2-m13') #, , 'd05-p04.2-m13','d05-p04-m12', 'd05-p04.2-m12', 'd05-p04.2-m13')
+suffixes <- c('d09-p04.2-m12', 'd09-p04.2-m13') #
 
 # comparison tuples: each element is a vector of equal length.
 # Each index defines one comparison (suffix1 vs suffix2, cs1 vs cs2).
@@ -48,8 +48,7 @@ comparison_pairs <- list(
 )
 
 # for exploring data sampling
-suffixes_data <- c(#'d05-p04.2', 'd06-p04.2', 
-  'd07-p04.2') # for plots looking input data 
+suffixes_data <- c('d09-p04.2') # for plots looking input data 
 
 # for rmd's
 output_dir <- "Reports/BiomassQuantity/"
@@ -77,15 +76,12 @@ for (suffix in suffixes) {
   
   # validate that vm and vp keys exist in their respective spec lists
   if(!opts_l$vm %in% names(model_specs)) {
-    paste0("vm '", opts_l$vm, "' not found in model_specs")
-    
+    stop("vm '", opts_l$vm, "' not found in model_specs")
   }
-  # e.g. if fitting woody then the woody sublist needs to exist
-  stopifnot(!fit_woody | !is.null(model_specs[[vm]]$woody),
-            !fit_herb | !is.null(model_specs[[vm]]$herb))
+  # model types missing from model_specs (e.g. herb for m13) are skipped below
   
   if(!opts_l$vp %in% names(purer_specs)) {
-    paste0("vp '", opts_l$vp, "' not found in purer_specs") 
+    stop("vp '", opts_l$vp, "' not found in purer_specs")
   }
   stopifnot(!fit_woody | !is.null(purer_specs[[opts_l$vp]]$woody),
             !fit_herb | !is.null(purer_specs[[opts_l$vp]]$herb))
@@ -111,7 +107,11 @@ for (suffix in suffixes) {
     } else {
       fit_woody2 <- FALSE
     }
-    stopifnot(length(model_types) >= 1)
+    if(length(model_types) == 0) {
+      message("No requested model types in model_specs for ", vm,
+              "; skipping ", suffix)
+      next
+    }
     
     # currently setup for herb & woody  models
   } else {

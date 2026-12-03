@@ -223,8 +223,8 @@ cat("N full:", nrow(dat_full), "\n")
 
 ```{r spatial-map, fig.width=10, fig.height=7, eval=all(c("x","y") %in% names(dat_full))}
 # use a CONUS raster as the template grid
-rasters <- load_conus_rasters()
-r_map <- rasters$climate[[1]]
+# the snap grid (00_create_snap_raster.R)
+r_map <- read_mask()
 terra::values(r_map) <- NA_integer_
 
 # 1 = full data only, 2 = purer-selected

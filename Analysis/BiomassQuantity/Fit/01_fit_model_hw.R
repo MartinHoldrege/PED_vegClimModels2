@@ -29,7 +29,7 @@ fit_herbaceous <- opt$fit_herb
 fit_woody <- opt$fit_woody
 
 # data version (from 08_create_training_data.R output)
-vd <- opt$vd # uses RAP cover, for code development/testing
+vd <- opt$vd
 
 # single model version — contains both herb and woody sub-specs
 vm <- opt$vm
@@ -44,12 +44,13 @@ stopifnot(all(c("herb", "woody")[c(fit_herbaceous, fit_woody)] %in% names(m_spec
 # CV settings (shared across models; override per-model if needed)
 cv_settings <- list(
   n_folds = 4,
-  en_alpha = 0.5,
+  en_alpha = 1, # lasso
   n_lambda = 10,
   include_zero = TRUE,
   select_rule = "1se",
   select_metric = "mae_log1p",
-  fold_seed = 1
+  fold_seed = 1,
+  max_workers = 5 # cap parallel workers to limit memory use
 )
 
 # clustering settings (for blocked CV folds)
@@ -118,8 +119,11 @@ if (fit_herbaceous) {
     model_label = "Herbaceous model"
   )
   
-  # save
-  out_herb <- c(herb_result, list(scale = herb_obj$scale_df))
+  # save (scale and cover info are from the training data,
+  # 06_sample_training_data.R)
+  out_herb <- c(herb_result, list(scale = herb_obj$scale,
+                                  cover_source = herb_obj$cover_source,
+                                  cover_vmc = herb_obj$cover_vmc))
   
   suffix_herb <- if (test_run) "test_run_herb" else paste0("herb_", suffix0)
   
@@ -170,8 +174,11 @@ if (fit_woody) {
     model_label = "Woody model"
   )
   
-  # save
-  out_woody <- c(woody_result, list(scale = woody_obj$scale))
+  # save (scale and cover info are from the training data,
+  # 06_sample_training_data.R)
+  out_woody <- c(woody_result, list(scale = woody_obj$scale,
+                                    cover_source = woody_obj$cover_source,
+                                    cover_vmc = woody_obj$cover_vmc))
   
   suffix_woody <- if (test_run) "test_run_woody" else paste0("woody_", suffix0)
   

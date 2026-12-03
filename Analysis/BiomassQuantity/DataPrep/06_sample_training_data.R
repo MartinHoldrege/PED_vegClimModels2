@@ -12,7 +12,7 @@ source("Functions/init.R")
 source_functions()
 
 # params ------------------------------------------------------------------
-vd <- "d08" # uses RAP cover, for code development/testing
+vd <- "d09"
 
 stopifnot(vd %in% names(data_specs))
 
@@ -21,6 +21,7 @@ n_sample <- d_spec$n_sample
 k_regions <- d_spec$k_regions
 run_herb <- d_spec$run_herb
 cover_source <- d_spec$cover_source
+cover_vmc <- d_spec$cover_vmc # NULL for RAP cover
 
 seed <- 42
 lcmap_threshold <- 0.9  # fraction of pixel that must be "keepable" land cover
@@ -32,12 +33,12 @@ fire_threshold <- 0.9 # unburned fraction, for masking woody
 # load rasters ------------------------------------------------------------
 
 rasters <- load_conus_rasters(
-  pred_vars = NULL, # by default calculate mean/sd for all climate vars
+  pred_vars = NULL, # all climate and soil variables
   lcmap_threshold = lcmap_threshold,
   fire_threshold = fire_threshold,
-  force_scale = FALSE,
   epa_lev = if(is.character(k_regions)) k_regions else NULL,
-  cover_source = cover_source
+  cover_source = cover_source,
+  cover_vmc = cover_vmc
 )
 
 r_climate_subset <- rasters$climate
@@ -58,7 +59,7 @@ r_herb_stack <- c(
   r_climate_subset
 )
 
-if(k_regions == 'L3') {
+if(is.character(k_regions)) {
   r_herb_stack <- c(r_herb_stack, rasters$region)
 }
 
@@ -177,8 +178,10 @@ herb_out <- list(
   data = df_herb,
   scale = scale_df,
   pred_vars = pred_vars,
-  cover_cols = "totalHerbaceousCov",
   response = "totalBio",
+  cover_source = cover_source,
+  cover_vmc = cover_vmc,
+  cover_cols = "totalHerbaceousCov",
   n_sample = n_sample,
   seed = seed,
   lcmap_threshold = lcmap_threshold,
@@ -196,8 +199,10 @@ woody_out <- list(
   data = df_woody,
   scale = scale_df,
   pred_vars = pred_vars,
-  cover_cols = c("totalTreeCov", "totalShrubCov"),
   response = "totalBio",
+  cover_source = cover_source,
+  cover_vmc = cover_vmc,
+  cover_cols = c("totalTreeCov", "totalShrubCov"),
   n_sample = n_sample,
   seed = seed + 1,
   lcmap_threshold = lcmap_threshold,

@@ -157,6 +157,13 @@ model_specs <- list(
     )
   ),
   'm13' = list(
+    herb = list(
+      pred_vars = c("MAT", "MAP", "PrecipTempCorr", 'isothermality', 'awc'),
+      formula_extras = c("I(MAT^2)", "MAT:PrecipTempCorr", 'MAT:MAP',
+                         'MAP:PrecipTempCorr'),
+      dll_path = dll_path2,
+      cover_cols = "totalHerbaceousCov"
+    ),
     woody = list(
       pred_vars = c("MAT", "MAP", "PrecipTempCorr", 'isothermality', 'awc'),
       formula_extras = c("I(MAT^2)", "MAT:PrecipTempCorr", 'MAT:MAP',
@@ -203,7 +210,8 @@ purer_specs = list(
       n_folds = 10
     ),
     herb = list(
-      q = NULL, n_sample = 1e5
+      q = NULL, n_sample = 1e5,
+      n_folds = 10
     )
   ),
   'p05' = list(
@@ -223,6 +231,10 @@ purer_specs = list(
 )
 
 # data version specs for 06_sample_training_data.R
+# d05-d08 were built with the old climate raster and old modeled cover; they
+# can't be recreated with the current code.
+# cover_vmc (only when cover_source = "model"): version of the combined "all"
+# cover model (cover_specs$combined$all) the cover comes from
 data_specs <- list(
   'd05' = list(
     n_sample = 500000,
@@ -248,5 +260,14 @@ data_specs <- list(
     k_regions = "L3",
     run_herb = TRUE,
     cover_source = "model"
+  ),
+  # as d08, with cover from the m25.51 cover models, Daymet 1991-2020
+  # normals, and the scaling constants shared with the cover models
+  'd09' = list(
+    n_sample = NULL,
+    k_regions = "L3",
+    run_herb = TRUE,
+    cover_source = "model",
+    cover_vmc = "m25.51"
   )
 )

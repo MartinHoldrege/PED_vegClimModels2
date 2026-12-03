@@ -333,15 +333,18 @@ read_maca_file <- function(
 #'
 #' Loads climate, cover, biomass response, and mask rasters, aligns
 #' extents and CRS, and applies masks. All operations are lazy (no data
-#' loaded into memory). The scale_df computation is cached via
-#' `compute_scale_df()`.
+#' loaded into memory). Climate and soils, scaling constants, masks and the
+#' zero-tree layer are the same as in the cover pipeline: Daymet 1991-2020
+#' normals and soils (`read_climate_raster("current")`), `read_scale_params()`,
+#' the 03_export_masks.js masks, and `read_zero_tree_raster()`.
 #'
-#' @param pred_vars Character vector of climate variable short names.
 #' Masks are the binary (0/1) exports from Cover/DataPrep/03_export_masks.js;
 #' they are returned as 1/NA. The fire mask is layer `year_<fire_year>` of the
 #' per-year 20-yr unburned mask. Herbaceous biomass (BiomassQuantity/DataPrep/
 #' 04_exports.js) already has the LCMAP and fire (year_2023) masks applied.
 #'
+#' @param pred_vars Character vector of climate and soil variable short
+#'   names; NULL for all of them.
 #' @param lcmap_threshold Numeric; LCMAP fraction keep threshold (must match
 #'   an exported mask; currently only 0.9).
 #' @param fire_threshold Numeric; MTBS fraction unburned threshold (must match
@@ -349,26 +352,40 @@ read_maca_file <- function(
 #' @param fire_year Year of the fire mask layer (window fire_year-19 to
 #'   fire_year).
 #' @param root Root path for large files.
-#' @param force_scale Logical; if TRUE, recompute scale_df even if cached.
+#' @param epa_lev EPA ecoregion level of `region`, "L3" or "L2".
+#' @param cover_source "rap" or "model" (`load_cover()`).
+#' @param cover_vmc Cover model version, for cover_source "model"
+#'   (`load_cover()`).
 #'
 #' @return A named list with elements: `climate` (subset, unstandardized),
-#'   `cover`, `herb_bio`, `gedi`, `mask_lcmap`, `mask_fire`, `scale_df`,
-#'   `paths`, `params`.
+#'   `cover`, `herb_bio`, `gedi`, `zero_tree` (1 = zero trees), `region`,
+#'   `mask_lcmap`, `mask_fire`, `scale_df`, `paths`, `params`.
+#' @examples
+#' pred_vars <- NULL
+#' lcmap_threshold <- 0.9
+#' fire_threshold <- 0.9
+#' fire_year <- 2023
+#' root <- paths$large
+#' epa_lev <- "L3"
+#' cover_source <- "model"
+#' cover_vmc <- "m25.51"
+#' load_conus_rasters(pred_vars = pred_vars, lcmap_threshold = lcmap_threshold,
+#'                    fire_threshold = fire_threshold, fire_year = fire_year,
+#'                    root = root, epa_lev = epa_lev,
+#'                    cover_source = cover_source, cover_vmc = cover_vmc)
 #' @export
 load_conus_rasters <- function(pred_vars = NULL,
                                lcmap_threshold = 0.9,
                                fire_threshold = 0.9,
                                fire_year = 2023,
                                root = paths$large,
-                               force_scale = FALSE,
                                epa_lev = 'L3',
-                               cover_source = 'model'
+                               cover_source = 'model',
+                               cover_vmc = NULL
                                ) {
 
   years <- "2019-2023" # years of the RAP biomass mean
   # file paths
-  p_climate <- file.path(root, "Data_processed/BiomassQuantityData",
-                         "DayMetData_allCONUS_2023ClimateValues_raster.tif")
   # masks created in Cover/DataPrep/03_export_masks.js
   p_lcmap <- file.path(root, "Data_processed/masks",
                        paste0("LCMAP_fracKeep_gte", lcmap_threshold * 100,
@@ -385,12 +402,8 @@ load_conus_rasters <- function(pred_vars = NULL,
                                  "_1000m.tif"))
   p_gedi <- file.path(root, "Data_processed/BiomassQuantityData",
                       "GEDI_biomassRaster_onDayMetGrid.tif")
-  p_fracNotForest <- file.path(root, "Data_processed/CoverData/rap",
-    paste0("RAP_v3_fracNotForest_lt3_mask-lcmap50_2019-2023_1000m.tif"))
   
-  
-  all_paths <- c(p_climate, p_lcmap, p_fire, 
-                 p_herb_bio, p_gedi, p_fracNotForest)
+  all_paths <- c(p_lcmap, p_fire, p_herb_bio, p_gedi)
   
   missing <- all_paths[!file.exists(all_paths)]
   if (length(missing) > 0) {
@@ -399,7 +412,8 @@ load_conus_rasters <- function(pred_vars = NULL,
   
   cat("Loading CONUS rasters...\n")
   
-  r_climate <- read_climate_raster(p_climate)
+  # Daymet 1991-2020 normals and soils, short names (as the cover models use)
+  r_climate <- read_climate_raster("current")
   r_lcmap <- terra::rast(p_lcmap)
   fire_lyr <- paste0("year_", fire_year)
   r_fire <- terra::rast(p_fire)
@@ -414,9 +428,13 @@ load_conus_rasters <- function(pred_vars = NULL,
   r_gedi <- terra::rast(p_gedi)
   names(r_gedi) <- "totalWoodyBio"
   
-  r_cover <- load_cover(cover_source = cover_source, root = root)
+  r_cover <- load_cover(cover_source = cover_source, cover_vmc = cover_vmc,
+                        root = root)
   
-  r_zero_tree = terra::rast(p_fracNotForest) > 0.5 # places we're considering 0 trees
+  # 1 = zero trees: the cover pipeline's binary zero-tree layer, for 2021 (the
+  # cover pipeline's target year; within the 2019-2023 biomass period)
+  r_zero_tree <- read_zero_tree_raster("zeroTree", year = 2021,
+                                       root = root)
   # align
   aligned <- align_raster_extents(rast_list = list(
     climate = r_climate, lcmap = r_lcmap, fire = r_fire,
@@ -434,15 +452,12 @@ load_conus_rasters <- function(pred_vars = NULL,
   if(is.null(pred_vars)) {
     pred_vars <- names(aligned$climate)
   }
-  # climate subset + cached scale_df
   r_climate_subset <- aligned$climate[[pred_vars]]
   
-  scale_df <- compute_scale_df(
-    rast = r_climate_subset,
-    vars = pred_vars,
-    source_path = p_climate,
-    force = force_scale
-  )
+  # scaling constants shared with the cover models (09_compute_scale_params.R)
+  scale_df <- read_scale_params(root = root) |>
+    dplyr::filter(variable %in% pred_vars)
+  stopifnot(setequal(scale_df$variable, pred_vars))
   
   cat("  Done loading CONUS rasters.\n")
   
@@ -456,14 +471,15 @@ load_conus_rasters <- function(pred_vars = NULL,
     mask_lcmap = mask_lcmap,
     mask_fire = mask_fire,
     scale_df = scale_df,
-    paths = list(climate = p_climate, lcmap = p_lcmap, fire = p_fire,
+    paths = list(lcmap = p_lcmap, fire = p_fire,
                  herb_bio = p_herb_bio, gedi = p_gedi),
     params = list(lcmap_threshold = lcmap_threshold,
                   fire_threshold = fire_threshold,
                   fire_year = fire_year,
                   pred_vars = pred_vars,
                   years = years,
-                  cover_source = cover_source)
+                  cover_source = cover_source,
+                  cover_vmc = cover_vmc)
   )
 }
 
@@ -474,13 +490,48 @@ load_fit <- function(suffix) {
   readRDS(p)
 }
 
-load_pred_raster <- function(suffix, cover_source = "rap") {
-  # created in Fit/02_predict_rasters.R
-  if (cover_source != "rap") {
-    suffix <- paste0(suffix, "_cov-", cover_source)
-  }
-  p <- file.path(paths$large, "Data_processed/BiomassQuantityData/Predictions",
-                 paste0("predicted_biomass_", suffix, ".tif"))
+#' Path to a biomass prediction file (Fit/02_predict_rasters.R)
+#'
+#' The file name is defined only here, so the prediction script and the
+#' reports can't drift apart.
+#'
+#' @param suffix Model suffix, "<model_type>_<vd>-<vp>-<vm>", e.g.
+#'   "woody_d09-p04.2-m13".
+#' @param cover_source Cover the predictions used: "rap" (no tag in the file
+#'   name) or "model" ("_cov-model").
+#' @param scenario "current", "gridmet", "<rcp>_<period>",
+#'   "<rcp>_<period>_summary", or "gcm_deltas" (with ext = "csv").
+#' @param ext File extension: "tif", or "csv" for "gcm_deltas".
+#' @param root Root path for large files.
+#' @return File path (character).
+#' @examples
+#' suffix <- "woody_d09-p04.2-m13"
+#' cover_source <- "model"
+#' scenario <- "current"
+#' ext <- "tif"
+#' root <- paths$large
+#' biomass_pred_path(suffix = suffix, cover_source = cover_source,
+#'                   scenario = scenario, ext = ext, root = root)
+biomass_pred_path <- function(suffix, cover_source, scenario, ext = "tif",
+                              root = paths$large) {
+  if (cover_source != "rap") suffix <- paste0(suffix, "_cov-", cover_source)
+  file.path(root, "Data_processed/BiomassQuantityData/Predictions",
+            paste0("predicted_biomass_", suffix, "_", scenario, ".", ext))
+}
+
+#' Read a biomass prediction raster (Fit/02_predict_rasters.R)
+#'
+#' @inheritParams biomass_pred_path
+#' @return SpatRaster.
+#' @examples
+#' suffix <- "woody_d09-p04.2-m13"
+#' cover_source <- "model"
+#' scenario <- "current"
+#' load_pred_raster(suffix = suffix, cover_source = cover_source,
+#'                  scenario = scenario)
+load_pred_raster <- function(suffix, cover_source = "rap",
+                             scenario = "current") {
+  p <- biomass_pred_path(suffix, cover_source, scenario)
   stopifnot(file.exists(p))
   terra::rast(p)
 }
@@ -549,39 +600,76 @@ compare_to_bigmap <- function(r_pred, rasters,
 #' Load modelled cover raster
 #'
 #' Total tree, shrub and herbaceous cover from one version of the combined
-#' "all" cover model (`read_combined_all()`), with band names matching the RAP
-#' cover convention (totalTreeCov, totalShrubCov, totalHerbaceousCov).
-#' Converted from % to fractions (0-1), like the RAP cover in `load_cover()`.
+#' "all" cover model, read from the same three models read_combined_all()
+#' uses for them: combined tree cover (04_combine_tree.R), and the shrub and
+#' herbaceous cover models (03_predict_raster.R). Band names match the RAP
+#' cover convention (totalTreeCov, totalShrubCov, totalHerbaceousCov), and
+#' cover is converted from % to fractions (0-1), like the RAP cover in
+#' `load_cover()`.
 #'
-#' @param vmc Version in `cover_specs$combined$all`, e.g. "m21.5".
-#' @param scenario Climate scenario, e.g. "current".
+#' @param vmc Version in `cover_specs$combined$all`, e.g. "m25.51". No
+#'   default: for biomass data versions it comes from `data_specs`
+#'   (`cover_vmc`).
+#' @param scenario Climate scenario: "current", "gridmet", or
+#'   "<rcp>_<period>" (give `gcm`); see `read_component_pred()`.
+#' @param gcm GCM, for scenario "<rcp>_<period>"; NULL otherwise.
 #' @param specs The `cover_specs` list (Functions/models/cover_specs.R).
 #'
 #' @return A SpatRaster with layers totalTreeCov, totalShrubCov,
 #'   totalHerbaceousCov.
+#' @examples
+#' vmc <- "m25.51"
+#' scenario <- "rcp45_2070-2099"
+#' gcm <- "CCSM4"
+#' specs <- cover_specs
+#' load_modeled_cover(vmc = vmc, scenario = scenario, gcm = gcm, specs = specs)
 #' @export
-load_modeled_cover <- function(vmc = "m25.51", scenario = "current",
+load_modeled_cover <- function(vmc, scenario = "current", gcm = NULL,
                                specs = cover_specs) {
-  r <- read_combined_all(vmc = vmc, scenario = scenario, specs = specs)
-  
-  lookup <- c(
-    "cover_tree" = "totalTreeCov",
-    "cover_shrub" = "totalShrubCov",
-    "cover_herbaceous" = "totalHerbaceousCov"
-  )
-  
-  stopifnot(names(lookup) %in% names(r))
-  r <- r[[names(lookup)]]
-  names(r) <- lookup[names(r)]
+  spec <- specs$combined$all[[vmc]]
+  if (is.null(spec)) stop("no spec for cover_specs$combined$all$", vmc)
+  comp <- spec$components
+  tree_vmc <- comp$vmc[comp$component == "tree_all"]
+  herb_vmc <- comp$vmc[comp$component == "herbaceous"]
+  tree_comp <- specs$combined$tree_all[[tree_vmc]]$components
+  herb_comp <- specs$combined$herbaceous[[herb_vmc]]$components
+
+  tree <- read_component_pred(tree_comp[tree_comp$component == "tree", ],
+                              scenario, gcm)
+  shrub <- read_component_pred(comp[comp$component == "shrub", ],
+                               scenario, gcm)
+  herb <- read_component_pred(
+    herb_comp[herb_comp$component == "herbaceous", ], scenario, gcm)
+
+  r <- c(tree, shrub, herb)
+  names(r) <- c("totalTreeCov", "totalShrubCov", "totalHerbaceousCov")
   r / 100
 }
 
+#' Load total tree, shrub and herbaceous cover (fractions, 0-1)
+#'
+#' @param cover_source "rap" (RAP v3 means: herbaceous 2000-2023, tree and
+#'   shrub 2019-2023, the GEDI period) or "model" (`load_modeled_cover()`).
+#' @param cover_vmc Version in `cover_specs$combined$all`; required for
+#'   "model", must be NULL for "rap".
+#' @param root Root path for large files.
+#' @return SpatRaster with layers named totalTreeCov, totalShrubCov and
+#'   totalHerbaceousCov.
+#' @examples
+#' cover_source <- "model"
+#' cover_vmc <- "m25.51"
+#' root <- paths$large
+#' load_cover(cover_source = cover_source, cover_vmc = cover_vmc, root = root)
 load_cover <- function(cover_source = c('rap', 'model'),
+                       cover_vmc = NULL,
                        root = paths$large) {
   cover_source = match.arg(cover_source)
+  # a cover model version is needed for modeled cover, and only for it
+  if (cover_source == 'model') stopifnot(!is.null(cover_vmc))
+  if (cover_source == 'rap') stopifnot(is.null(cover_vmc))
   
   if(cover_source == 'model') {
-    return(load_modeled_cover())
+    return(load_modeled_cover(vmc = cover_vmc))
   } else {
     years = "2000-2023"
     p_cover_herb <- file.path(root, "Data_processed/CoverData/rap",
@@ -1022,14 +1110,18 @@ read_cover_predictions <- function(cover_type, cover_model, vc, vmc,
 #'
 #' @param component One row of a combined spec's `components` tibble
 #'   (`cover_specs$combined`): `cover_type`, `cover_model`, `vc`, `vmc`.
-#' @param scenario Climate scenario: "current", "BNU-ESM" or "IPSL-CM5A-MR".
+#' @param scenario Climate scenario: "current", "BNU-ESM", "IPSL-CM5A-MR" or
+#'   "gridmet" (files with a `cover` layer), or "<rcp>_<period>", e.g.
+#'   "rcp45_2070-2099" (files with one layer per GCM; give `gcm`).
+#' @param gcm GCM, for scenario "<rcp>_<period>"; NULL otherwise.
 #' @return SpatRaster, one layer: % cover, or % of the total for proportion
-#'   models (the `cover` layer of the prediction raster).
+#'   models.
 #' @examples
 #' component <- cover_specs$combined$herbaceous$m01.5$components[1, ]
 #' scenario <- "current"
-#' read_component_pred(component = component, scenario = scenario)
-read_component_pred <- function(component, scenario) {
+#' gcm <- NULL
+#' read_component_pred(component = component, scenario = scenario, gcm = gcm)
+read_component_pred <- function(component, scenario, gcm = NULL) {
   stopifnot(nrow(component) == 1)
   path <- if (component$cover_type == "combined") {
     combined_path(component$cover_model, component$vmc, "prediction",
@@ -1038,7 +1130,13 @@ read_component_pred <- function(component, scenario) {
     cover_pred_path(component$cover_type, component$cover_model,
                     component$vc, component$vmc, scenario)
   }
-  terra::rast(path)[["cover"]]
+  r <- terra::rast(path)
+  if (is.null(gcm)) {
+    return(r[["cover"]])
+  }
+  # GCM files: one layer per GCM, named by GCM
+  stopifnot(gcm %in% names(r))
+  r[[gcm]]
 }
 
 #' Needleleaf and broadleaf tree cover
