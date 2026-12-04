@@ -85,23 +85,12 @@ cover_cols <- config$model$cover_cols
 pred_vars <- config$model$pred_vars
 stopifnot(!is.null(scale_df), all(pred_vars %in% scale_df$variable))
 
-# version of the modeled cover to predict with
-if (cover_source == "model") {
-  if (data_specs[[vd]]$cover_source == "model") {
-    # the version the model was fit with (saved with the fit)
-    cover_vmc <- m$cover_vmc
-    stopifnot(identical(cover_vmc, data_specs[[vd]]$cover_vmc))
-  } else {
-    # model fit to RAP cover: the version of the data version with the same
-    # pixels and modeled cover (data_specs alt_vd, as in
-    # Evaluate/01_model_diagnostics_hw.Rmd)
-    vd_model <- data_specs[[vd]]$alt_vd$model
-    if (is.null(vd_model)) stop("data_specs[['", vd, "']] has no alt_vd$model")
-    cover_vmc <- data_specs[[vd_model]]$cover_vmc
-  }
-  stopifnot(!is.null(cover_vmc))
-} else {
-  cover_vmc <- NULL
+# version of the modeled cover to predict with (NULL for RAP cover)
+cover_vmc <- cover_vmc_for_prediction(vd, cover_source)
+# a model fit to modeled cover must be predicted with the version it was
+# fit with (saved with the fit)
+if (cover_source == "model" && identical(m$cover_source, "model")) {
+  stopifnot(identical(m$cover_vmc, cover_vmc))
 }
 
 cat("  Model type:", model_type, "\n")

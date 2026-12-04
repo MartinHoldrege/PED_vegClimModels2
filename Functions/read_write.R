@@ -565,7 +565,10 @@ compare_to_bigmap <- function(r_pred, rasters,
   r_bigmap <- terra::rast(p_bigmap)
 
   # align all rasters to r_pred extent (extents may differ across runs)
-  r_bigmap <- terra::crop(r_bigmap, r_pred)
+  # crop can only shrink; extend pads with NA where BIGMAP is smaller
+  # (BIGMAP is 1 pixel smaller than the prediction grid on each side)
+  r_bigmap <- terra::crop(r_bigmap, r_pred) |>
+    terra::extend(r_pred)
   mask_treed <- terra::crop(rasters$zero_tree, r_pred) == 0
   mask_lcmap <- terra::crop(rasters$mask_lcmap, r_pred)
   mask_fire <- terra::crop(rasters$mask_fire, r_pred)
@@ -644,6 +647,38 @@ load_modeled_cover <- function(vmc, scenario = "current", gcm = NULL,
   r <- c(tree, shrub, herb)
   names(r) <- c("totalTreeCov", "totalShrubCov", "totalHerbaceousCov")
   r / 100
+}
+
+#' Version of the modeled cover to predict a biomass model with
+#'
+#' For a data version built from modeled cover, its own cover version
+#' (data_specs cover_vmc). For one built from RAP cover, the version of the
+#' data version with the same pixels and modeled cover (data_specs
+#' alt_vd$model). NULL for cover_source "rap".
+#'
+#' @param vd Data version the model was fit to, e.g. "d09".
+#' @param cover_source Cover to predict with: "rap" or "model".
+#' @param specs The data_specs list (Functions/models/model_specs.R).
+#' @return Version in cover_specs$combined$all (e.g. "m25.51"), or NULL.
+#' @examples
+#' vd <- "d09"
+#' cover_source <- "model"
+#' specs <- data_specs
+#' cover_vmc_for_prediction(vd = vd, cover_source = cover_source,
+#'                          specs = specs)
+cover_vmc_for_prediction <- function(vd, cover_source, specs = data_specs) {
+  stopifnot(cover_source %in% c("rap", "model"), vd %in% names(specs))
+  if (cover_source == "rap") return(NULL)
+
+  vd_model <- if (specs[[vd]]$cover_source == "model") {
+    vd
+  } else {
+    specs[[vd]]$alt_vd$model
+  }
+  if (is.null(vd_model)) stop("data_specs[['", vd, "']] has no alt_vd$model")
+  vmc <- specs[[vd_model]]$cover_vmc
+  if (is.null(vmc)) stop("data_specs[['", vd_model, "']] has no cover_vmc")
+  vmc
 }
 
 #' Load total tree, shrub and herbaceous cover (fractions, 0-1)

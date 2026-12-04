@@ -7,9 +7,9 @@ source('Functions/general.R')
 # params ------------------------------------------------------------------
 
 run_fit_model <- FALSE
-run_predict_rasters <- TRUE
-run_model_diagnostics <- FALSE
-run_spatial_diagnostics <- FALSE
+run_predict_rasters <- FALSE
+run_model_diagnostics <- TRUE
+run_spatial_diagnostics <- TRUE
 run_model_comparison <-  FALSE
 run_explore_dat_samp <- FALSE
 

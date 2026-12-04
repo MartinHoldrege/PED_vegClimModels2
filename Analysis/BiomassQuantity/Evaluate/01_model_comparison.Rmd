@@ -510,7 +510,11 @@ FIA BIGMAP AGB dataset, restricted to treed pixels.
 
 ```{r bigmap-setup, eval=is_woody}
 # load CONUS rasters (needed for masks)
-rasters <- load_conus_rasters()
+# only the masks and zero-tree layer are used here; the cover is model 1's
+rasters <- load_conus_rasters(
+  cover_source = cs1,
+  cover_vmc = cover_vmc_for_prediction(params$vd1, cs1)
+)
 
 r1_tree <- r1[["totalTree"]]
 r2_tree <- r2[["totalTree"]]
@@ -540,7 +544,7 @@ knitr::kable(bigmap_compare,
 g1_bigmap <- bigmap_scatter(bigmap1$sample) +
   labs(title = paste("Model 1:", label1)) 
 
-g2_bigmap <- bigmap_scatter(bigmap1$sample) +
+g2_bigmap <- bigmap_scatter(bigmap2$sample) +
   labs(title = paste("Model 2:", label2)) 
 
 g1_bigmap + g2_bigmap

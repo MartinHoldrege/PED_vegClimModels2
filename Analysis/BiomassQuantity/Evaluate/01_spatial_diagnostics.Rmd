@@ -4,10 +4,11 @@ author: "Martin Holdrege"
 date: "`r Sys.Date()`"
 params:
   model_type: "woody"
-  data_version: "d05"
-  purer_version: "p04"
-  model_version: "m09"
-  cover_source: "rap"
+  data_version: "d09"
+  purer_version: "p04.2"
+  model_version: "m13"
+  cover_source: "model"
+  test_run: FALSE # TRUE: rasters downsampled to ~100 x 100 cells
 output:
   html_document:
     toc: true
@@ -31,6 +32,7 @@ fig_height_pft <- if (is_woody) 10 else 6
 Wall-to-wall CONUS maps of observed and predicted biomass for the
 `r params$model_type` model`r if (params$cover_source != "rap") paste0(" (cover source: ", params$cover_source, ")")`.
 Includes per-PFT decomposition for woody models (cover-weighted and potential).
+For modeled cover, also maps under future climate (section 8).
 
 ## Setup
 
@@ -45,6 +47,8 @@ vd <- params$data_version
 vm <- params$model_version
 vp <- params$purer_version
 cover_source <- params$cover_source
+# isTRUE: params set interactively may lack test_run
+test_run <- isTRUE(params$test_run)
 
 cover_label <- if (cover_source != "rap") paste0(" [cover: ", cover_source, "]") else ""
 
@@ -66,7 +70,23 @@ cat("Prediction layers:", paste(names(r_pred_all), collapse = ", "), "\n")
 cat("Cover source:", cover_source, "\n")
 
 # --- load CONUS rasters (for observed + masks + cover) ---
-rasters <- load_conus_rasters(cover_source = cover_source)
+# the cover the predictions used
+rasters <- load_conus_rasters(
+  cover_source = cover_source,
+  cover_vmc = cover_vmc_for_prediction(vd, cover_source)
+)
+
+# coarse rasters, for quickly stepping through the script (all on the same
+# grid, so they stay aligned). Full-res copies kept for compare_to_bigmap()
+r_pred_full <- r_pred_all
+rasters_full <- rasters
+if (test_run) {
+  r_pred_all <- downsample_raster(r_pred_all)
+  is_rast <- map_lgl(rasters, \(x) inherits(x, "SpatRaster"))
+  rasters[is_rast] <- map(rasters[is_rast], downsample_raster)
+  cat("test_run: rasters downsampled to", nrow(r_pred_all), "x",
+      ncol(r_pred_all), "cells\n")
+}
 
 # observed biomass raster
 r_observed <- if (model_type == "herb") {
@@ -97,10 +117,11 @@ r_potential <- if (length(potential_lyrs) > 0) r_pred_all[[potential_lyrs]] else
 # --- mask observed for residual computation ---
 r_obs_masked <- terra::mask(r_observed, mask_lcmap, maskvalues = 0)
 if (model_type == "woody") {
+  # herbaceous data already masked in gee
   r_obs_masked <- terra::mask(r_obs_masked, mask_fire, maskvalues = 0)
 }
 
-# --- residual: observed - predicted (masked to valid area) ---
+# --- residual: predicted - observed (masked to valid area) ---
 r_pred_masked <- terra::mask(r_total_pred, r_obs_masked)
 r_diff <- r_pred_masked - r_obs_masked
 names(r_diff) <- "residual"
@@ -190,7 +211,7 @@ plot_map_conus(
 )
 ```
 
-## 3. Residual (Observed − Predicted)
+## 3. Residual (Predicted − Observed)
 
 Masked to areas where observed data exists (LCMAP valid pixels
 `r if (model_type == "woody") "and unburned pixels"`).
@@ -202,7 +223,7 @@ plot_map_conus(
     name = "Pred - Obs \n(Mg/ha)",
     limits = c(-diff_limit, diff_limit)
   ),
-  title = paste0("Residual: observed − predicted ", model_type, " biomass")
+  title = paste0("Residual: predicted − observed ", model_type, " biomass")
 )
 ```
 
@@ -252,9 +273,13 @@ patchwork::wrap_plots(pft_potential_plots, ncol = 1)
 
 ```{r load-sagebrush-mask}
 r_sage_mask <- load_sagebrush_mask()
+if (test_run) {
+  # the mask is trimmed (own extent), so put it on the coarse grid
+  r_sage_mask <- terra::resample(r_sage_mask, r_total_pred, method = "near") |>
+    terra::trim()
+}
 
 sage_ext <- terra::ext(r_sage_mask)
-r_sage_mask <- terra::crop(r_sage_mask, sage_ext)
 ```
 
 ```{r mask-to-sagebrush}
@@ -373,7 +398,15 @@ biomass, since BIGMAP is tree AGB and total includes shrub biomass.
 
 ```{r bigmap-load, eval=is_woody}
 r_tree_pred <- r_pred_all[["totalTree"]]
-bigmap <- compare_to_bigmap(r_tree_pred, rasters)
+if (test_run) {
+  # compare_to_bigmap() reads BIGMAP at full res, so run it at full res and
+  # downsample the output
+  bigmap <- compare_to_bigmap(r_pred_full[["totalTree"]], rasters_full)
+  bigmap$r_pred_masked <- downsample_raster(bigmap$r_pred_masked)
+  bigmap$r_bigmap_masked <- downsample_raster(bigmap$r_bigmap_masked)
+} else {
+  bigmap <- compare_to_bigmap(r_tree_pred, rasters)
+}
 
 # shared color limits for maps
 bigmap_q99 <- max(
@@ -418,7 +451,7 @@ plot_map_conus(
     name = "Pred − BIGMAP\n(Mg/ha)",
     limits = c(-bigmap_diff_q99, bigmap_diff_q99)
   ),
-  title = "Difference: BIGMAP AGB (treed areas) - model predicted"
+  title = "Difference: model predicted - BIGMAP AGB (treed areas)"
 )
 ```
 
@@ -440,6 +473,214 @@ ggplot(bigmap$sample, aes(x = bigmap, y = predicted)) +
 bigmap$metrics |>
   mutate(value = signif(value, 4)) |>
   knitr::kable(caption = "Model vs BIGMAP AGB summary (treed areas)")
+```
+
+```{r future-setup}
+# futures exist only for predictions made with modeled cover (cover_source
+# "model") (Fit/02_predict_rasters.R)
+has_futures <- cover_source == "model"
+```
+
+```{asis, echo = has_futures}
+## 8. Future Climate: gridMET, Daymet and GCMs {.tabset}
+
+For each layer, on the gridMET grid (4 km), two figures with the same
+layout:
+
+1. **Change from gridMET**
+   - Top row: the prediction under gridMET 1991-2020 normals, and the Daymet
+     (1 km, 1991-2020 normals) prediction averaged onto the gridMET grid
+     minus the gridMET prediction.
+   - Two rows per RCP (2070-2099, the 20 MACAv2-METDATA GCMs), the change
+     from gridMET (GCM - gridMET): per cell, the minimum, median and maximum
+     across GCMs (so the GCM can differ from cell to cell); and the change
+     under the GCMs with the lowest, median and highest CONUS-mean change,
+     ranked separately for each layer and RCP. The difference maps share one
+     colour scale, symmetric, to the largest 99th percentile of the absolute
+     differences.
+2. **Predictions**: the same maps as predictions (Mg/ha) rather than
+   changes. All maps share one colour scale (0 to the largest 99th
+   percentile).
+
+The per-cell summaries across GCMs and the GCM ranks are the ones written by
+Fit/02_predict_rasters.R, not recomputed here. Each map uses all cells (not
+masked to the available area). Inset histograms are of all cells. For the
+herbaceous model, the cover-weighted layer is left out, as it equals the
+total.
+```
+
+```{r gcm-data, eval = has_futures}
+# as in Fit/02_predict_rasters.R
+rcps <- c("rcp45", "rcp85")
+gcm_period <- "2070-2099"
+rcp_labels <- c(rcp45 = "RCP 4.5", rcp85 = "RCP 8.5")
+
+# gridMET (4 km) predictions: the baseline for every change
+gridmet <- load_pred_raster(suffix, cover_source, scenario = "gridmet")
+stopifnot(identical(names(gridmet), names(r_pred_all)))
+if (test_run) gridmet <- downsample_raster(gridmet)
+
+# Daymet (1 km) predictions averaged onto the gridMET grid
+daymet_4km <- terra::project(r_pred_all, gridmet, method = "average")
+
+# per RCP: one layer per GCM and layer (<layer>_<gcm>), and the per-cell
+# min, median and max across GCMs (<layer>_min, <layer>_median, <layer>_max)
+gcm_preds <- map(set_names(rcps), \(rcp) {
+  load_pred_raster(suffix, cover_source,
+                   scenario = paste0(rcp, "_", gcm_period))
+})
+gcm_summary <- map(set_names(rcps), \(rcp) {
+  load_pred_raster(suffix, cover_source,
+                   scenario = paste0(rcp, "_", gcm_period, "_summary"))
+})
+if (test_run) {
+  gcm_preds <- map(gcm_preds, downsample_raster)
+  gcm_summary <- map(gcm_summary, downsample_raster)
+}
+
+# GCMs with the lowest, median and highest CONUS-mean change from gridMET,
+# for each RCP and layer
+roles <- read_csv(biomass_pred_path(suffix, cover_source, "gcm_deltas",
+                                    ext = "csv"),
+                  show_col_types = FALSE) |>
+  filter(period == gcm_period, !is.na(role))
+
+# layers to map: for the herbaceous model (one group) the cover-weighted
+# layer equals the total
+gcm_layers <- names(gridmet)
+if (length(cover_cols) == 1) gcm_layers <- setdiff(gcm_layers, weighted_lyrs)
+
+#' Title of a prediction layer
+#' @param layer Layer name, e.g. "totalTree_potential".
+#' @return Character.
+#' @examples
+#' layer <- "totalTree_potential"
+#' layer_label(layer = layer)
+layer_label <- function(layer) {
+  if (layer == "predicted_totalBio") return("Total biomass")
+  if (str_ends(layer, "_potential")) {
+    return(paste(str_remove(layer, "_potential$"),
+                 "(potential, cover = 100%)"))
+  }
+  paste(layer, "(cover-weighted)")
+}
+```
+
+```{r gcm-table, eval = has_futures}
+roles |>
+  filter(layer %in% gcm_layers) |>
+  mutate(label = map_chr(layer, layer_label),
+         rcp = unname(rcp_labels[rcp]),
+         gcm = paste0(gcm, " (", round(delta, 2), ")")) |>
+  select(label, rcp, role, gcm) |>
+  pivot_wider(names_from = role, values_from = gcm) |>
+  select(label, rcp, lowest, median, highest) |>
+  knitr::kable(caption = paste(
+    "GCMs with the lowest, median and highest CONUS-mean change from",
+    "gridMET, for each layer and RCP (the change, in Mg/ha, in brackets)"))
+```
+
+```{r gcm-fun, eval = has_futures}
+#' Predicted biomass maps of one layer, to plot alongside the gridMET map
+#'
+#' All maps are predictions in Mg/ha on the 4 km gridMET grid, in plotting
+#' order:
+#' 1. The Daymet prediction, averaged onto the gridMET grid.
+#' 2. For each RCP, six maps:
+#'    - the per-cell min, median and max across the 20 GCMs (gcm_summary)
+#'    - three individual GCMs: those whose CONUS-mean change from gridMET is
+#'      the lowest, median and highest (roles)
+#'
+#' @param layer Layer name, e.g. "totalTree".
+#' @return Named list of single-layer SpatRasters, named by map title.
+#' @examples
+#' layer <- "totalTree"
+#' gcm_maps(layer = layer)
+gcm_maps <- function(layer) {
+  out <- list("Daymet, 1991-2020" = daymet_4km[[layer]])
+  for (rcp in rcps) {
+    lab <- rcp_labels[[rcp]]
+    for (stat in c("min", "median", "max")) {
+      title <- paste0(lab, ": ", stat, " across GCMs")
+      out[[title]] <- gcm_summary[[rcp]][[paste0(layer, "_", stat)]]
+    }
+    for (r in c("lowest", "median", "highest")) {
+      gcm <- roles$gcm[roles$rcp == rcp & roles$layer == layer &
+                         roles$role == r]
+      stopifnot(length(gcm) == 1)
+      title <- paste0(lab, ": ", r, " GCM (", gcm, ")")
+      out[[title]] <- gcm_preds[[rcp]][[paste0(layer, "_", gcm)]]
+    }
+  }
+  out
+}
+
+#' Maps of one layer: gridMET, Daymet, and the GCMs
+#'
+#' Row 1: gridMET, Daymet, and the legends. Then two rows per RCP
+#' (gcm_maps()). With what = "change", every map but gridMET is minus
+#' gridMET. At a cell gridMET is the same for every GCM, so the min (median,
+#' max) across GCMs minus gridMET is the min (median, max) of the GCM changes.
+#' With what = "prediction", every map, gridMET included, is on one scale.
+#' Inset histograms of all cells.
+#'
+#' @param layer Layer name, e.g. "totalTree".
+#' @param what "change" (from gridMET) or "prediction".
+#' @return A patchwork object.
+#' @examples
+#' layer <- "totalTree"
+#' what <- "change"
+#' plot_gcm_layer(layer = layer, what = what)
+plot_gcm_layer <- function(layer, what = c("change", "prediction")) {
+  what <- match.arg(what)
+  base <- gridmet[[layer]]
+  maps <- gcm_maps(layer)
+
+ if (what == "change") {
+    maps <- map(maps, \(r) r - base)
+    names(maps) <- paste(names(maps), "- gridMET") |> 
+      str_replace(': ', ':\n')
+    lim <- max(map_dbl(maps, \(r) raster_quantile(abs(r), 0.99)))
+    others_scale <- colorscale_diverging(
+      name = "Difference from\ngridMET (Mg/ha)", limits = c(-lim, lim))
+    base_scale <- colorscale_biomass(
+      limits = c(0, raster_quantile(base, 0.99)))
+  } else {
+    upper <- max(map_dbl(c(list(base), maps), \(r) raster_quantile(r, 0.99)))
+    others_scale <- colorscale_biomass(limits = c(0, upper))
+    base_scale <- others_scale
+  }
+
+  g_base <- plot_map_conus(base, colorscale = base_scale,
+                           title = "gridMET, 1991-2020", inset_hist = TRUE)
+  g_others <- imap(maps, \(r, title) {
+    plot_map_conus(r, colorscale = others_scale, title = title,
+                   inset_hist = TRUE)
+  })
+
+  # row 1: gridMET, Daymet, and the legends; then three maps per row
+  plots <- c(list(g_base, g_others[[1]], guide_area()), g_others[-1])
+  title <- paste0(layer_label(layer),
+                  if (what == "change") ": change from gridMET" else
+                    ": predictions")
+
+  wrap_plots(plots, ncol = 3) +
+    plot_layout(guides = "collect") +
+    plot_annotation(title = title) &
+    theme(legend.direction = "horizontal",
+          legend.key.width = unit(1.5, "cm"),
+          legend.title.position = "top")
+}
+```
+
+```{r maps-gcm, eval = has_futures, results = "asis", fig.width = 12, fig.height = 16}
+walk(gcm_layers, \(lyr) {
+  cat("\n\n### ", layer_label(lyr), "\n\n", sep = "")
+  print(plot_gcm_layer(lyr, what = "change"))
+  cat("\n\n")
+  print(plot_gcm_layer(lyr, what = "prediction"))
+  cat("\n\n")
+})
 ```
 
 ## Session Info

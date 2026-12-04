@@ -4,7 +4,7 @@ author: "Martin Holdrege"
 date: "`r Sys.Date()`"
 params:
   model_type: "woody"
-  data_version: "d06"
+  data_version: "d09"
   purer_version: 'p04.2'
   model_version: "m13"
   cover_source: NULL
@@ -72,6 +72,7 @@ data_obj <- read_analysis_ready_hw(vd = eval_vd, model_type = model_type,
                                    only_dataframe = FALSE)
 
 dat_full <- data_obj$data
+set.seed(123) # for the subsample below and later random draws
 if(nrow(dat_full) > 5e5) {
   
   dat_full <- dat_full[sample.int(nrow(dat_full), size = 5e5), ]
@@ -82,7 +83,6 @@ scale_df <- data_obj$scale
 dat_full$predicted <- predict(fit, dat_full, type = "mu")
 
 dat_full$observed <- dat_full$totalBio
-set.seed(123)
 
 # --- training (purer) subset ---
 if(eval_vd == vd) {
@@ -94,7 +94,7 @@ if(eval_vd == vd) {
   data_vd <- read_analysis_ready_hw(vd = vd, 
                                     model_type = model_type,
                                     only_dataframe = TRUE)
-  stopifnot(max(m1$train_idx) <= nrow(data_vd$data))
+  stopifnot(max(m1$train_idx) <= nrow(data_vd))
   train_xy <- data_vd[m1$train_idx, c("x", "y")]
   dat_train <- data_obj$data |> 
     inner_join(train_xy, by = c('x', 'y'))
@@ -547,7 +547,7 @@ ggplot(shrub_compare, aes(x = shrubBiomass_potential, y = pred_shrubBio_potentia
 ### Summary Metrics
 ```
 
-```{r shrub-metrics}
+```{r shrub-metrics, eval=is_woody}
 shrub_metrics <- shrub_compare |>
   summarise(
     n = n(),

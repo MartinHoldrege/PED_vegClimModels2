@@ -84,6 +84,23 @@ raster_quantile <- function(r, prob) {
   terra::global(r, fun = function(x) quantile(x, probs = prob, na.rm = TRUE))[[1]]
 }
 
+#' Downsample a raster to about n cells along its longer side
+#'
+#' For quick test runs. Takes a regular sample of cells (no averaging), so
+#' it's fast and works for categorical rasters. Rasters on the same grid
+#' end up on the same coarse grid.
+#'
+#' @param r SpatRaster.
+#' @param n Coarse raster has about n * n cells (keeping the aspect ratio).
+#' @return SpatRaster.
+#' @examples
+#' r <- terra::rast(nrows = 1000, ncols = 2000, vals = 1)
+#' n <- 100
+#' downsample_raster(r = r, n = n)
+downsample_raster <- function(r, n = 100) {
+  terra::spatSample(r, size = n * n, method = "regular", as.raster = TRUE)
+}
+
 
 #' Assign each row a snap-grid cell
 #'
