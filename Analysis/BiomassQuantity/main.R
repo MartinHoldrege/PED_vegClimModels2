@@ -6,8 +6,8 @@ source('Functions/general.R')
 
 # params ------------------------------------------------------------------
 
-run_fit_model <- FALSE
-run_predict_rasters <- FALSE
+run_fit_model <- TRUE
+run_predict_rasters <- TRUE
 run_model_diagnostics <- TRUE
 run_spatial_diagnostics <- TRUE
 run_model_comparison <-  FALSE
@@ -35,7 +35,7 @@ run_model_diagnostics_sim <- FALSE
 
 # repo updated to only work w/ separate herb/biomass models
 # meaning: vd >= d05, vp >= p04, and vm >= 0
-suffixes <- c('d09-p04.2-m12', 'd09-p04.2-m13') #
+suffixes <- c('d09-p04.2-m13.1') #
 
 # comparison tuples: each element is a vector of equal length.
 # Each index defines one comparison (suffix1 vs suffix2, cs1 vs cs2).

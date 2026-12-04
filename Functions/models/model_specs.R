@@ -171,6 +171,25 @@ model_specs <- list(
       dll_path = dll_path2,
       cover_cols = c("totalTreeCov", "totalShrubCov")
     )
+  ),
+  # same as 13 but w/ min selection rule
+  'm13.1' = list(
+    herb = list(
+      pred_vars = c("MAT", "MAP", "PrecipTempCorr", 'isothermality', 'awc'),
+      formula_extras = c("I(MAT^2)", "MAT:PrecipTempCorr", 'MAT:MAP',
+                         'MAP:PrecipTempCorr'),
+      dll_path = dll_path2,
+      cover_cols = "totalHerbaceousCov",
+      cv = list(select_rule = "min") # lambda with the lowest CV error
+    ),
+    woody = list(
+      pred_vars = c("MAT", "MAP", "PrecipTempCorr", 'isothermality', 'awc'),
+      formula_extras = c("I(MAT^2)", "MAT:PrecipTempCorr", 'MAT:MAP',
+                         'MAP:PrecipTempCorr'),
+      dll_path = dll_path2,
+      cover_cols = c("totalTreeCov", "totalShrubCov"),
+      cv = list(select_rule = "min") # lambda with the lowest CV error
+    )
   )
 )
 

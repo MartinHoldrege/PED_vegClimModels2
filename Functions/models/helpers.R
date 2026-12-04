@@ -93,10 +93,21 @@ make_model_formula <- function(sub_spec) {
 
 # helper: build config from sub-spec and settings
 # for 01_fit_model_hw.R
+# CV settings: cv_settings, overridden by the purer spec's (n_folds,
+# score_full_data), then by the model spec's optional `cv` list (e.g.
+# list(select_rule = "min"))
 build_config <- function(vm, sub_spec, formula,
                          cv_settings, clustering_settings, vd, vp,
                          purer_spec,
                          model_type) {
+  cv <- modifyList(cv_settings, compact(list(
+    score_full_data = isTRUE(purer_spec$score_full_data),
+    n_folds = purer_spec$n_folds
+  )))
+  # names in the model spec's cv list must be existing settings (catches typos)
+  stopifnot(all(names(sub_spec$cv) %in% names(cv)))
+  cv <- modifyList(cv, sub_spec$cv %||% list())
+
   list(
     vm = vm,
     model = list(
@@ -118,10 +129,7 @@ build_config <- function(vm, sub_spec, formula,
       max_n_per_region = NULL,  # NULL = no cap
       seed = 42
     ),
-    cv = modifyList(cv_settings, compact(list(
-      score_full_data = isTRUE(purer_spec$score_full_data),
-      n_folds = purer_spec$n_folds
-    ))),
+    cv = cv,
     clustering = clustering_settings,
     data = list(version = vd, type = model_type)
   )
