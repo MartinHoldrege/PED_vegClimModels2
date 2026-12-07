@@ -68,7 +68,7 @@ panels <- purrr::pmap(var_info, function(var, label, units) {
   plot_map_conus(
     lyr,
     colorscale = colorscale_biomass(name = units, limits = limits,
-                                    option = "viridis"),
+                                    option = "viridis", zero_color = NULL),
     title = label,
     maxcell = maxcell
   )

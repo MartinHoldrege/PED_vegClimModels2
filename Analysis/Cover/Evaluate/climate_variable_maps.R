@@ -73,7 +73,7 @@ for (v in vars) {
   # --- absolute maps: shared magma scale ---
   abs_col_lim <- pooled_limits(list(rc, r1, r2), trunc_probs)
   abs_scale <- colorscale_biomass(name = v, limits = abs_col_lim,
-                                  option = "magma")
+                                  option = "magma", zero_color = NULL)
 
   g_cur <- plot_map_conus(rc, colorscale = abs_scale, title = "Current")
   g_m1  <- plot_map_conus(r1, colorscale = abs_scale,

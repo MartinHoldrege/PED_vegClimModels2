@@ -190,6 +190,18 @@ model_specs <- list(
       cover_cols = c("totalTreeCov", "totalShrubCov"),
       cv = list(select_rule = "min") # lambda with the lowest CV error
     )
+  ),
+  # same as 13.1 but w/ elastic net (en_alpha = 0.5) for herb
+  'm13.2' = list(
+    herb = list(
+      pred_vars = c("MAT", "MAP", "PrecipTempCorr", 'isothermality', 'awc'),
+      formula_extras = c("I(MAT^2)", "MAT:PrecipTempCorr", 'MAT:MAP',
+                         'MAP:PrecipTempCorr'),
+      dll_path = dll_path2,
+      cover_cols = "totalHerbaceousCov",
+      cv = list(select_rule = "min", # lambda with the lowest CV error
+                en_alpha = 0.5)
+    )
   )
 )
 

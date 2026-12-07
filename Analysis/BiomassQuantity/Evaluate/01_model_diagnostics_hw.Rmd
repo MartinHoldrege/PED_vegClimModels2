@@ -562,6 +562,57 @@ knitr::kable(shrub_metrics,
              caption = "Field shrub biomass vs model predictions")
 ```
 
+```{asis, echo=is_woody}
+## 8. Woody Biomass Where Tree Cover Is 0
+
+Where tree cover is exactly 0 (for modeled cover, the cells the zero-tree
+layer sets to 0), the model can attribute biomass only to shrubs. Observed
+(GEDI) and predicted total woody biomass, for pixels with tree cover = 0 and
+> 0, in the full data (the subsample above) and the training (purer) subset.
+High observed biomass where tree cover is 0 points to trees the cover data
+miss, which the shrub term then absorbs.
+```
+
+```{r tree-zero-data, eval=is_woody}
+# observed and predicted total woody biomass, by whether tree cover is 0
+tree0_df <- bind_rows(
+  dat_full |>
+    select(totalTreeCov, observed, predicted) |>
+    mutate(subset = "Full data"),
+  dat_train |>
+    select(totalTreeCov, observed, predicted) |>
+    mutate(subset = "Training (purer) subset")
+) |>
+  mutate(tree_cover = if_else(totalTreeCov == 0, "Tree cover = 0",
+                              "Tree cover > 0"))
+
+tree0_df |>
+  summarise(n = n(),
+            median_observed = median(observed),
+            q90_observed = quantile(observed, 0.9),
+            mean_observed = mean(observed),
+            mean_predicted = mean(predicted),
+            .by = c(subset, tree_cover)) |>
+  mutate(pct_of_subset = 100 * n / sum(n), .by = subset, .after = n) |>
+  arrange(subset, tree_cover) |>
+  knitr::kable(digits = 1,
+               caption = "Total woody biomass (Mg/ha), by whether tree cover is 0")
+```
+
+```{r tree-zero-hist, eval=is_woody, fig.width=10, fig.height=6}
+tree0_df |>
+  pivot_longer(c(observed, predicted), names_to = "biomass_type",
+               values_to = "biomass") |>
+  ggplot(aes(x = biomass, fill = biomass_type)) +
+  geom_histogram(bins = 60, position = "identity", alpha = 0.5) +
+  facet_grid(subset ~ tree_cover, scales = "free_y") +
+  scale_x_continuous(trans = "log1p",
+                     breaks = c(0, 1, 5, 20, 50, 100, 300, 1000)) +
+  labs(x = "Total woody biomass (Mg/ha, log1p scale)", y = "Count",
+       fill = NULL,
+       title = "Observed (GEDI) and predicted woody biomass, by whether tree cover is 0")
+```
+
 ## Session Info
 
 ```{r session-info}

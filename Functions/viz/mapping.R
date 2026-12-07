@@ -423,20 +423,60 @@ get_or_cache_states <- function(crs) {
 # --- Convenience color scales ---
 
 #' Viridis continuous color scale for biomass maps
+#'
+#' When `limits` start at 0, cells that are exactly 0 get `zero_color`, so
+#' they stand apart from values just above 0 (e.g. tree biomass where
+#' predicted tree cover is 0). Otherwise a plain viridis scale.
+#'
 #' @param name Legend title.
 #' @param limits Numeric vector of length 2.
 #' @param option Viridis palette option (default "viridis").
-#' @param ... Passed to `scale_fill_viridis_c`.
+#' @param zero_color Colour for cells that are exactly 0 (used only when
+#'   `limits` start at 0); NULL for none.
+#' @param ... Passed to `scale_fill_viridis_c` (or, with a zero colour,
+#'   `scale_fill_gradientn`).
+#' @examples
+#' name <- "Biomass\n(Mg/ha)"
+#' limits <- c(0, 100)
+#' option <- "viridis"
+#' zero_color <- "grey85"
+#' colorscale_biomass(name = name, limits = limits, option = option,
+#'                    zero_color = zero_color)
 #' @export
 colorscale_biomass <- function(name = "Biomass\n(Mg/ha)",
                                limits = NULL,
                                option = "viridis",
+                               zero_color = "grey85",
                                ...) {
-  ggplot2::scale_fill_viridis_c(
+  use_zero_color <- !is.null(zero_color) && length(limits) == 2 &&
+    limits[1] == 0 && limits[2] > 0
+
+  if (!use_zero_color) {
+    return(ggplot2::scale_fill_viridis_c(
+      name = name,
+      limits = limits,
+      na.value = NA,
+      option = option,
+      oob = scales::oob_squish,
+      ...
+    ))
+  }
+
+  # zero_color at exactly 0, then the viridis palette from just above 0
+  # (as in colorscale_cover())
+  n_colors <- 256
+  colors <- c(zero_color, viridis::viridis(n_colors, option = option))
+  values <- scales::rescale(
+    c(0, seq(1e-4, limits[2], length.out = n_colors)),
+    to = c(0, 1)
+  )
+
+  ggplot2::scale_fill_gradientn(
     name = name,
     limits = limits,
+    colors = colors,
+    values = values,
     na.value = NA,
-    option = option,
     oob = scales::oob_squish,
     ...
   )

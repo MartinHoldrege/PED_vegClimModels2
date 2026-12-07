@@ -129,18 +129,15 @@ names(r_diff) <- "residual"
 
 ```{r compute-limits}
 # shared color limits for observed vs predicted comparison
-obs_range <- terra::global(r_obs_masked, c("min", "max"), na.rm = TRUE)
-pred_range <- terra::global(r_total_pred, c("min", "max"), na.rm = TRUE)
-bio_limits <- c(
-  min(obs_range$min, pred_range$min, na.rm = TRUE),
-  max(obs_range$max, pred_range$max, na.rm = TRUE)
-)
 # cap upper limit at a reasonable percentile to avoid outlier stretching
 bio_upper <- terra::global(
   c(r_obs_masked, r_total_pred), 
   fun = function(x) quantile(x, 0.99, na.rm = TRUE)
 )
-bio_limits[2] <- max(bio_upper[[1]])
+bio_limits <- c(
+  0,  # so exact zeros get their own colour (colorscale_biomass())
+  max(bio_upper[[1]])
+)
 
 # symmetric limits for residual
 diff_range <- terra::global(r_diff, c("min", "max"), na.rm = TRUE)
@@ -394,7 +391,10 @@ for (lyr in potential_lyrs) {
 External validation of woody model predictions against the FIA BIGMAP
 aboveground biomass dataset (2018), restricted to pixels classified as treed.
 Uses the tree cover-weighted prediction layer (`totalTree`) rather than total
-biomass, since BIGMAP is tree AGB and total includes shrub biomass.
+biomass, since BIGMAP is tree AGB and total includes shrub biomass. The
+scatterplots also show predicted total biomass, and the GEDI biomass the model
+is fit to (trees and shrubs), against BIGMAP; GEDI vs BIGMAP shows how far the
+two biomass products differ, as a reference for the model comparisons.
 
 ```{r bigmap-load, eval=is_woody}
 r_tree_pred <- r_pred_all[["totalTree"]]
@@ -467,12 +467,34 @@ ggplot(bigmap$sample, aes(x = bigmap, y = predicted)) +
   coord_equal()
 ```
 
+```{r bigmap-scatter-total-gedi, fig.width=12, fig.height=5, eval=is_woody}
+# predicted total biomass (trees + shrubs), and the GEDI biomass the model
+# is fit to (trees + shrubs), against BIGMAP (full res, as compare_to_bigmap()
+# reads BIGMAP at full res)
+bigmap_total <- compare_to_bigmap(r_pred_full[["predicted_totalBio"]],
+                                  rasters_full)
+bigmap_gedi <- compare_to_bigmap(rasters_full$gedi, rasters_full)
+
+g_total <- bigmap_scatter(bigmap_total$sample) +
+  labs(y = "Model predicted total biomass (Mg/ha)",
+       title = "Predicted total biomass vs BIGMAP (treed areas)")
+g_gedi <- bigmap_scatter(bigmap_gedi$sample) +
+  labs(y = "GEDI biomass (Mg/ha)",
+       title = "GEDI vs BIGMAP (treed areas)")
+g_total + g_gedi
+```
+
 ### Summary Metrics
 
 ```{r bigmap-metrics, eval=is_woody}
-bigmap$metrics |>
+bind_rows(
+  mutate(bigmap$metrics, compared = "Predicted tree biomass"),
+  mutate(bigmap_total$metrics, compared = "Predicted total biomass"),
+  mutate(bigmap_gedi$metrics, compared = "GEDI biomass")
+) |>
   mutate(value = signif(value, 4)) |>
-  knitr::kable(caption = "Model vs BIGMAP AGB summary (treed areas)")
+  pivot_wider(names_from = compared, values_from = value) |>
+  knitr::kable(caption = "Each compared with BIGMAP AGB (treed areas)")
 ```
 
 ```{r future-setup}
