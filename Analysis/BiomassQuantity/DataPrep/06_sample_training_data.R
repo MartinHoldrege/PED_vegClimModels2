@@ -12,7 +12,8 @@ source("Functions/init.R")
 source_functions()
 
 # params ------------------------------------------------------------------
-vd <- "d09"
+# vd <- "d09" # the modeled cover dataset
+vd <- "d10" # hybrid training dataset
 
 stopifnot(vd %in% names(data_specs))
 

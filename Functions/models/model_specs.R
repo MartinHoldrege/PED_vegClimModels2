@@ -264,8 +264,12 @@ purer_specs = list(
 # data version specs for 06_sample_training_data.R
 # d05-d08 were built with the old climate raster and old modeled cover; they
 # can't be recreated with the current code.
-# cover_vmc (only when cover_source = "model"): version of the combined "all"
-# cover model (cover_specs$combined$all) the cover comes from
+# cover_vmc (only when cover_source is "model" or "hybrid"): version of the
+# combined "all" cover model (cover_specs$combined$all) the modeled cover
+# comes from
+# alt_vd$model: the data version with the same pixels and modeled cover, used
+# to predict and evaluate with modeled cover (cover_vmc_for_prediction(),
+# Evaluate/01_model_diagnostics_hw.Rmd)
 data_specs <- list(
   'd05' = list(
     n_sample = 500000,
@@ -300,5 +304,16 @@ data_specs <- list(
     run_herb = TRUE,
     cover_source = "model",
     cover_vmc = "m25.51"
+  ),
+  # as d09, with hybrid cover (load_hybrid_cover()): RAP 2021 tree cover (0
+  # where the zero-tree layer is 1); RAP 2021 shrub and herbaceous cover where
+  # RAP tree cover is < 10%, modeled (m25.51) cover elsewhere
+  'd10' = list(
+    n_sample = NULL,
+    k_regions = "L3",
+    run_herb = TRUE,
+    cover_source = "hybrid",
+    cover_vmc = "m25.51",
+    alt_vd = list(model = "d09")
   )
 )

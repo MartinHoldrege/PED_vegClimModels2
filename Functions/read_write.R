@@ -353,7 +353,7 @@ read_maca_file <- function(
 #'   fire_year).
 #' @param root Root path for large files.
 #' @param epa_lev EPA ecoregion level of `region`, "L3" or "L2".
-#' @param cover_source "rap" or "model" (`load_cover()`).
+#' @param cover_source "rap", "model" or "hybrid" (`load_cover()`).
 #' @param cover_vmc Cover model version, for cover_source "model"
 #'   (`load_cover()`).
 #'
@@ -649,6 +649,64 @@ load_modeled_cover <- function(vmc, scenario = "current", gcm = NULL,
   r / 100
 }
 
+#' Hybrid cover: RAP where it can be used, modeled cover elsewhere
+#'
+#' Cover for biomass training data with cover_source "hybrid", following the
+#' rules of the cover pipeline's data (06_build_cover_datasets.R, c08, and
+#' 08_combine_cover_and_covariates.R):
+#' - tree: RAP, set to 0 where the binary zero-tree layer is 1 (left as is
+#'   where the zero-tree layer is NA)
+#' - shrub and herbaceous: RAP where RAP tree cover is below
+#'   `tree_cutoff`, as RAP can't see the understorey under denser canopy;
+#'   modeled cover (load_modeled_cover()) elsewhere. RAP herbaceous is capped
+#'   at 100%, as its annual and perennial parts can sum to more.
+#' One year of RAP and of the zero-tree layer (`year`; 2021 is the target
+#' year of the 1991-2020 normals). Not masked: the training-data masks are
+#' applied in 06_sample_training_data.R.
+#'
+#' @param vmc Version in `cover_specs$combined$all` of the modeled cover.
+#' @param year Year of the RAP cover and of the zero-tree layer.
+#' @param tree_cutoff RAP tree cover (%) at or above which modeled shrub and
+#'   herbaceous cover is used.
+#' @return SpatRaster on the snap grid with layers totalTreeCov,
+#'   totalShrubCov, totalHerbaceousCov (fractions, 0-1).
+#' @examples
+#' vmc <- "m25.51"
+#' year <- 2021
+#' tree_cutoff <- 10
+#' load_hybrid_cover(vmc = vmc, year = year, tree_cutoff = tree_cutoff)
+load_hybrid_cover <- function(vmc, year = 2021, tree_cutoff = 10) {
+  # RAP, % cover, on the snap grid (read_rap_cover_raster() aligns it)
+  rap_tree <- read_rap_cover_raster("tree", years = year,
+                                    mask_lcmap = FALSE, mask_fire = FALSE)
+  rap_shrub <- read_rap_cover_raster("shrub", years = year,
+                                     mask_lcmap = FALSE, mask_fire = FALSE)
+  rap_herb <- read_rap_cover_raster("herbaceous", years = year,
+                                    mask_lcmap = FALSE, mask_fire = FALSE) |>
+    terra::clamp(upper = 100, values = TRUE)
+
+  # GEE export, one cell larger than the snap grid
+  zero_tree <- read_zero_tree_raster("zeroTree", year = year) |>
+    align_raster(read_mask())
+
+  # tree: 0 where the zero-tree layer is 1, RAP elsewhere (incl. where the
+  # zero-tree layer is NA)
+  tree <- terra::ifel(!is.na(zero_tree) & zero_tree == 1, 0, rap_tree)
+
+  # modeled cover, as % like RAP
+  modeled <- load_modeled_cover(vmc = vmc) * 100
+  stopifnot(terra::compareGeom(modeled, rap_tree))
+
+  # shrub and herbaceous: RAP where RAP tree cover is below the cutoff
+  rap_usable <- rap_tree < tree_cutoff
+  shrub <- terra::ifel(rap_usable, rap_shrub, modeled$totalShrubCov)
+  herb <- terra::ifel(rap_usable, rap_herb, modeled$totalHerbaceousCov)
+
+  out <- c(tree, shrub, herb) / 100
+  names(out) <- c("totalTreeCov", "totalShrubCov", "totalHerbaceousCov")
+  out
+}
+
 #' Version of the modeled cover to predict a biomass model with
 #'
 #' For a data version built from modeled cover, its own cover version
@@ -684,41 +742,45 @@ cover_vmc_for_prediction <- function(vd, cover_source, specs = data_specs) {
 #' Load total tree, shrub and herbaceous cover (fractions, 0-1)
 #'
 #' @param cover_source "rap" (RAP v3 means: herbaceous 2000-2023, tree and
-#'   shrub 2019-2023, the GEDI period) or "model" (`load_modeled_cover()`).
+#'   shrub 2019-2023, the GEDI period), "model" (`load_modeled_cover()`) or
+#'   "hybrid" (`load_hybrid_cover()`).
 #' @param cover_vmc Version in `cover_specs$combined$all`; required for
-#'   "model", must be NULL for "rap".
+#'   "model" and "hybrid", must be NULL for "rap".
 #' @param root Root path for large files.
 #' @return SpatRaster with layers named totalTreeCov, totalShrubCov and
 #'   totalHerbaceousCov.
 #' @examples
-#' cover_source <- "model"
+#' cover_source <- "hybrid"
 #' cover_vmc <- "m25.51"
 #' root <- paths$large
 #' load_cover(cover_source = cover_source, cover_vmc = cover_vmc, root = root)
-load_cover <- function(cover_source = c('rap', 'model'),
+load_cover <- function(cover_source = c('rap', 'model', 'hybrid'),
                        cover_vmc = NULL,
                        root = paths$large) {
   cover_source = match.arg(cover_source)
-  # a cover model version is needed for modeled cover, and only for it
-  if (cover_source == 'model') stopifnot(!is.null(cover_vmc))
+  # a cover model version is needed for modeled and hybrid cover, and only
+  # for them
+  if (cover_source %in% c('model', 'hybrid')) stopifnot(!is.null(cover_vmc))
   if (cover_source == 'rap') stopifnot(is.null(cover_vmc))
-  
-  if(cover_source == 'model') {
+
+  if (cover_source == 'model') {
     return(load_modeled_cover(vmc = cover_vmc))
-  } else {
-    years = "2000-2023"
-    p_cover_herb <- file.path(root, "Data_processed/CoverData/rap",
-                              paste0("RAP_v3_cover_", years, "_1000m.tif"))
-    # using woody cover from the gedi dataset period
-    p_cover_woody <- file.path(root, "Data_processed/CoverData/rap",
-                               paste0("RAP_v3_cover_", '2019-2023', "_1000m.tif"))
-    
-    stopifnot(file.exists(p_cover_herb, p_cover_woody))
-    r_cover_herb <- terra::rast(p_cover_herb)$totalHerbaceousCov
-    r_cover_woody <- terra::rast(p_cover_woody)[[c('totalTreeCov', 'totalShrubCov')]]
-    r_cover <- c(r_cover_herb, r_cover_woody)/100 # RAP cover is %
   }
-  r_cover
+  if (cover_source == 'hybrid') {
+    return(load_hybrid_cover(vmc = cover_vmc))
+  }
+
+  years = "2000-2023"
+  p_cover_herb <- file.path(root, "Data_processed/CoverData/rap",
+                            paste0("RAP_v3_cover_", years, "_1000m.tif"))
+  # using woody cover from the gedi dataset period
+  p_cover_woody <- file.path(root, "Data_processed/CoverData/rap",
+                             paste0("RAP_v3_cover_", '2019-2023', "_1000m.tif"))
+  
+  stopifnot(file.exists(p_cover_herb, p_cover_woody))
+  r_cover_herb <- terra::rast(p_cover_herb)$totalHerbaceousCov
+  r_cover_woody <- terra::rast(p_cover_woody)[[c('totalTreeCov', 'totalShrubCov')]]
+  c(r_cover_herb, r_cover_woody)/100 # RAP cover is %
 }
 
 # raster showing areas we'd like to classify as having zero trees, for one year

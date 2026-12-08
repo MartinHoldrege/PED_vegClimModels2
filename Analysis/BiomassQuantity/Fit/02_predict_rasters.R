@@ -87,9 +87,9 @@ stopifnot(!is.null(scale_df), all(pred_vars %in% scale_df$variable))
 
 # version of the modeled cover to predict with (NULL for RAP cover)
 cover_vmc <- cover_vmc_for_prediction(vd, cover_source)
-# a model fit to modeled cover must be predicted with the version it was
+# a model fit to modeled (or hybrid) cover must be predicted with the version it was
 # fit with (saved with the fit)
-if (cover_source == "model" && identical(m$cover_source, "model")) {
+if (cover_source == "model" && !is.null(m$cover_vmc)) {
   stopifnot(identical(m$cover_vmc, cover_vmc))
 }
 
