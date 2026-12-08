@@ -826,3 +826,41 @@ cv_holdout_predictions <- function(model_result, data, type = "mu") {
   
   preds
 }
+
+#' CV holdout error, per fold
+#'
+#' Predicts each row of `data` with the CV fold model that held out its
+#' environmental cluster (`cv_holdout_predictions()`), and computes the error
+#' within each fold. Unlike `model_result$cv$scores` (made when fitting, on
+#' the data the model was fit to), this scores the data given, e.g. data with
+#' modeled cover for a model fit to hybrid cover.
+#'
+#' @param model_result Output of `fit_one_model_cwexp()`.
+#' @param data Data with the predictors, cover and observed `totalBio`.
+#' @return Tibble, one row per fold: fold_id, n, mae_log1p, rmse_log1p, mae,
+#'   rmse, cor.
+#' @examples
+#' m <- load_fit("woody_d10-p04.2-m13.1")
+#' dat <- read_analysis_ready_hw(vd = "d09", model_type = "woody",
+#'                               only_dataframe = TRUE)
+#' cv_fold_metrics(m, dat)
+cv_fold_metrics <- function(model_result, data) {
+  fold_id <- clusters_to_fold_id(
+    assign_to_clusters(data, model_result$clustering),
+    model_result$folds
+  )
+  tibble::tibble(
+    fold_id = fold_id,
+    obs = data$totalBio,
+    pred = cv_holdout_predictions(model_result, data)
+  ) |>
+    dplyr::summarise(
+      n = dplyr::n(),
+      mae_log1p = metric_mae_log1p(obs, pred),
+      rmse_log1p = metric_rmse_log1p(obs, pred),
+      mae = metric_mae(obs, pred),
+      rmse = metric_rmse(obs, pred),
+      cor = metric_cor(obs, pred),
+      .by = fold_id
+    )
+}

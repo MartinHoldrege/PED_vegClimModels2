@@ -6,11 +6,11 @@ source('Functions/general.R')
 
 # params ------------------------------------------------------------------
 
-run_fit_model <- TRUE
-run_predict_rasters <- TRUE
+run_fit_model <- FALSE
+run_predict_rasters <- FALSE
 run_model_diagnostics <- TRUE
-run_spatial_diagnostics <- TRUE
-run_model_comparison <-  FALSE
+run_spatial_diagnostics <- FALSE
+run_model_comparison <-  TRUE
 run_explore_dat_samp <- FALSE
 
 # if TRUE, only predict with the cover source used for fitting;
@@ -41,10 +41,10 @@ suffixes <- c('d10-p04.2-m13.1')
 # Each index defines one comparison (suffix1 vs suffix2, cs1 vs cs2).
 # cs means 'cover source' 
 comparison_pairs <- list(
-  suffix1 = c("d06-p04.2-m13"),
-  suffix2 = c("d08-p04.2-m13"),
-  cs1     = c("model"       ),
-  cs2     = c("model"      )
+  suffix1 = c("d09-p04.2-m13.1"),
+  suffix2 = c("d10-p04.2-m13.1"),
+  cs1     = c("model"),
+  cs2     = c("model")
 )
 
 # for exploring data sampling

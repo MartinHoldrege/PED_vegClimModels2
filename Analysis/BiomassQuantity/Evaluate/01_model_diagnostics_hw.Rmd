@@ -158,14 +158,15 @@ cv$selected |>
 
 ## 2. CV Holdout Error on Total Biomass
 
-Per-fold holdout prediction errors from cross-validation. These are honest
-out-of-sample metrics since each fold's test data was not used for training
-or lambda selection.
+Error of the CV holdout predictions (each pixel predicted by the fold model
+that held out its cluster), per fold, on the evaluation data (`r eval_vd`,
+the same rows as section 3). The held-out data were not used to fit the fold
+models, but were used to select lambda.
 
 ```{r cv-fold-scores}
-# scores at the selected lambda only
-fold_scores_at_selected <- cv$scores |>
-  filter(abs(lambda - cv$selected$lambda) < 1e-10)
+# per-fold error on the evaluation data (the cover the predictions use), so
+# models fit to different cover are compared on the same data
+fold_scores_at_selected <- cv_fold_metrics(m1, dat_full)
 
 ```
 

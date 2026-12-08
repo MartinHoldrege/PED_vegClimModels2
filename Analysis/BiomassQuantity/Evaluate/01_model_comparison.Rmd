@@ -127,19 +127,35 @@ cat("  N training:", m2$n_train, "\n")
 ## 1. CV Performance Comparison
 
 ```{r cv-comparison}
-cv_summary <- function(m, label) {
-  m$cv$selected |>
-    dplyr::mutate(model = label) |>
-    dplyr::select(model, lambda, mae_log1p, mae_log1p_se, rmse_log1p, mae, rmse, cor)
+# CV holdout error (mean across folds) on each model's evaluation data: the
+# data version with the cover its predictions use (data_specs alt_vd),
+# subsampled as in 01_model_diagnostics_hw.Rmd, so the numbers match that
+# report's section 2
+cv_summary <- function(m, vd, cs, label) {
+  eval_vd <- if (cs == data_specs[[vd]]$cover_source) vd else data_specs[[vd]]$alt_vd[[cs]]
+  stopifnot(!is.null(eval_vd))
+  dat <- read_analysis_ready_hw(vd = eval_vd, model_type = model_type,
+                                only_dataframe = TRUE)
+  set.seed(123)
+  if (nrow(dat) > 5e5) dat <- dat[sample.int(nrow(dat), size = 5e5), ]
+  cv_fold_metrics(m, dat) |>
+    dplyr::summarise(
+      mae_log1p_se = sd(mae_log1p) / sqrt(dplyr::n()),
+      dplyr::across(c(mae_log1p, rmse_log1p, mae, rmse, cor), mean)
+    ) |>
+    dplyr::relocate(mae_log1p_se, .after = mae_log1p) |>
+    dplyr::mutate(model = label, eval_data = eval_vd,
+                  lambda = m$cv$selected$lambda, .before = 1)
 }
 
 cv_compare <- dplyr::bind_rows(
-  cv_summary(m1, label1),
-  cv_summary(m2, label2)
+  cv_summary(m1, params$vd1, cs1, label1),
+  cv_summary(m2, params$vd2, cs2, label2)
 ) |>
   dplyr::mutate(dplyr::across(dplyr::where(is.numeric), \(x) signif(x, 4)))
 
-knitr::kable(cv_compare, caption = "CV performance at selected lambda")
+knitr::kable(cv_compare,
+             caption = "CV holdout error (mean across folds) on each model's evaluation data")
 ```
 
 
