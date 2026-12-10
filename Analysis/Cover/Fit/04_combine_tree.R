@@ -181,17 +181,11 @@ blend_file <- combined_tree_path(opt$vmc, "blend")
 dir.create(dirname(blend_file), recursive = TRUE, showWarnings = FALSE)
 write_csv(blend, blend_file)
 
-#' Weight on the forest model: 0 below score_low, 1 above score_high, linear
-#' through 0.5 at the threshold in between
-blend_weight <- function(score) {
-  stats::approx(x = c(score_cut[1], threshold, score_cut[2]),
-                y = c(0, 0.5, 1), xout = score, rule = 2)$y
-}
-
 #' Combined tree cover from the four component predictions
 #'
 #' The rule in the header, for vectors (raster values or pixel-years). Uses
-#' threshold, zero_threshold and blend_weight() from above.
+#' threshold, zero_threshold and score_cut from above, and blend_weight()
+#' (Functions/models/classification_helpers.R).
 #'
 #' @param forest_score,zero_score Scores of the forest and zero-tree models
 #'   (probability, or % cover for continuous models).
@@ -206,7 +200,8 @@ combine_tree <- function(forest_score, zero_score, tree_forest,
             length(forest_score) == length(tree_nonforest))
 
   # 1. blend
-  w <- blend_weight(forest_score)
+  w <- blend_weight(forest_score, score_low = score_cut[1],
+                    threshold = threshold, score_high = score_cut[2])
   cover <- w * tree_forest + (1 - w) * tree_nonforest
 
   # 2. no trees in non-forest, zero-tree cells

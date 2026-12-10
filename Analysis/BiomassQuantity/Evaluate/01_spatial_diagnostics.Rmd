@@ -54,11 +54,14 @@ cover_label <- if (cover_source != "rap") paste0(" [cover: ", cover_source, "]")
 
 suffix <- paste0(model_type, '_', vd, '-', vp, '-', vm)
 
-# --- load fitted model ---
-m <- load_fit(suffix)
-config <- m$config
-scale_df <- m$scale
-cover_cols <- config$model$cover_cols
+# --- load fitted model(s) ---
+# a blend (data_specs and model_specs blend; Fit/03_blend_predictions.R) has
+# no fit of its own, so its two component fits
+comp_suffixes <- blend_component_suffixes(model_type, vd, vp, vm)
+fit_suffixes <- if (is.null(comp_suffixes)) suffix else comp_suffixes
+configs <- map(fit_suffixes, \(s) load_fit(s)$config)
+cover_cols <- configs[[1]]$model$cover_cols
+stopifnot(map_lgl(configs, \(x) identical(x$model$cover_cols, cover_cols)))
 ```
 
 ```{r load-rasters}
@@ -153,7 +156,10 @@ diff_limit <- min(diff_abs_max, diff_q99[[1]])
 cat("Model type:", model_type, "\n")
 cat("Model version:", vm, "\n")
 cat("Data version:", vd, "\n")
-cat("Formula:", deparse(config$model$formula), "\n")
+for (i in seq_along(fit_suffixes)) {
+  cat("Formula (", fit_suffixes[[i]], "): ",
+      deparse1(configs[[i]]$model$formula), "\n", sep = "")
+}
 cat("Cover cols:", paste(cover_cols, collapse = ", "), "\n")
 cat("Biomass color limits:", round(bio_limits, 2), "\n")
 cat("Residual limits: ±", round(diff_limit, 2), "\n")

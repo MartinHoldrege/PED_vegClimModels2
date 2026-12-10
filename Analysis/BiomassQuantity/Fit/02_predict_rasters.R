@@ -160,7 +160,6 @@ if (cover_source == "model") {
     cover = load_modeled_cover(vmc = cover_vmc, scenario = "gridmet")
   )
   write_pred(pred_gridmet, "gridmet")
-  layers <- names(pred_gridmet)
 
   rcp_periods <- expand_grid(rcp = rcps, period = periods)
 
@@ -187,41 +186,12 @@ if (cover_source == "model") {
     })
     names(preds) <- gcms
 
-    # rearranged by layer: one SpatRaster per layer, one layer per GCM
-    by_layer <- map(layers, \(lyr) {
-      r <- terra::rast(map(preds, \(p) p[[lyr]]))
-      names(r) <- gcms
-      r
-    })
-    names(by_layer) <- layers
-
-    # one file: layers <layer>_<gcm>
-    all_r <- map(layers, \(lyr) {
-      r <- by_layer[[lyr]]
-      names(r) <- paste0(lyr, "_", gcms)
-      r
-    }) |>
-      terra::rast()
-    write_pred(all_r, scenario)
-
-    # across GCMs, per cell
-    summary_r <- map(layers, \(lyr) {
-      r <- by_layer[[lyr]]
-      out <- c(min(r), median(r), max(r))
-      names(out) <- paste0(lyr, c("_min", "_median", "_max"))
-      out
-    }) |>
-      terra::rast()
-    write_pred(summary_r, paste0(scenario, "_summary"))
-
-    # change from gridMET, ranked separately for each layer
-    # (Functions/spatial.R)
-    map(layers, \(lyr) {
-      gcm_deltas(by_layer[[lyr]], pred_gridmet[[lyr]]) |>
-        mutate(layer = lyr, .before = 1)
-    }) |>
-      bind_rows() |>
-      mutate(rcp = rcp, period = period, .before = 1)
+    # one file of every layer and GCM, the per-cell summary across GCMs, and
+    # each GCM's change from gridMET (gcm_outputs(): Functions/spatial.R)
+    out <- gcm_outputs(preds, pred_gridmet)
+    write_pred(out$all, scenario)
+    write_pred(out$summary, paste0(scenario, "_summary"))
+    mutate(out$deltas, rcp = rcp, period = period, .before = 1)
   })
 
   deltas <- bind_rows(deltas)

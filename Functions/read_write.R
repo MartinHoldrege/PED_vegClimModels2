@@ -49,16 +49,43 @@ read_analysis_ready <- function(opt = NULL, vd = NULL, root = paths$large,
   obj
 }
 
-read_analysis_ready_hw <- function(vd, model_type, only_dataframe = FALSE) {
-  
+#' Read biomass training data (06_sample_training_data.R)
+#'
+#' A data version with a `parent` in data_specs (e.g. d10.1) is a subset of
+#' its parent's data: the rows where its data_specs `rows` (a quoted
+#' condition) is TRUE (select_rows()).
+#'
+#' @param vd Data version, e.g. "d10" or "d10.1".
+#' @param model_type "herb" or "woody".
+#' @param only_dataframe TRUE: return the data frame only; FALSE: the whole
+#'   list saved by 06_sample_training_data.R.
+#' @param specs The data_specs list (Functions/models/model_specs.R).
+#' @return Data frame, or list (element `data` is the data frame).
+#' @examples
+#' vd <- "d10.1"
+#' model_type <- "herb"
+#' only_dataframe <- FALSE
+#' specs <- data_specs
+#' read_analysis_ready_hw(vd = vd, model_type = model_type,
+#'                        only_dataframe = only_dataframe, specs = specs)
+read_analysis_ready_hw <- function(vd, model_type, only_dataframe = FALSE,
+                                   specs = data_specs) {
+  # a subset is read from its parent's file
+  parent <- specs[[vd]]$parent
+  vd_file <- if (is.null(parent)) vd else parent
+
   p_data <- file.path(
     paths$large,
     "Data_processed/BiomassQuantityData/analysis_ready",
-    paste0("biomass_", model_type, "_sample_", vd, ".rds")
+    paste0("biomass_", model_type, "_sample_", vd_file, ".rds")
   )
   stopifnot(file.exists(p_data))
   data_obj <- readRDS(p_data)
-  
+
+  if (!is.null(parent)) {
+    data_obj$data <- select_rows(data_obj$data, specs[[vd]]$rows)
+  }
+
   if(only_dataframe) {
     return(data_obj$data)
   }
@@ -500,7 +527,8 @@ load_fit <- function(suffix) {
 #' @param cover_source Cover the predictions used: "rap" (no tag in the file
 #'   name) or "model" ("_cov-model").
 #' @param scenario "current", "gridmet", "<rcp>_<period>",
-#'   "<rcp>_<period>_summary", or "gcm_deltas" (with ext = "csv").
+#'   "<rcp>_<period>_summary", or "gcm_deltas" or "blend" (with ext = "csv";
+#'   "blend": Fit/03_blend_predictions.R).
 #' @param ext File extension: "tif", or "csv" for "gcm_deltas".
 #' @param root Root path for large files.
 #' @return File path (character).
@@ -660,6 +688,9 @@ load_modeled_cover <- function(vmc, scenario = "current", gcm = NULL,
 #'   `tree_cutoff`, as RAP can't see the understorey under denser canopy;
 #'   modeled cover (load_modeled_cover()) elsewhere. RAP herbaceous is capped
 #'   at 100%, as its annual and perennial parts can sum to more.
+#' - rapTreeCov: the RAP tree cover `tree_cutoff` is applied to (before the
+#'   zero-tree layer), so training data can be split by where its shrub and
+#'   herbaceous cover came from (data_specs rows, e.g. d10.1).
 #' One year of RAP and of the zero-tree layer (`year`; 2021 is the target
 #' year of the 1991-2020 normals). Not masked: the training-data masks are
 #' applied in 06_sample_training_data.R.
@@ -669,7 +700,7 @@ load_modeled_cover <- function(vmc, scenario = "current", gcm = NULL,
 #' @param tree_cutoff RAP tree cover (%) at or above which modeled shrub and
 #'   herbaceous cover is used.
 #' @return SpatRaster on the snap grid with layers totalTreeCov,
-#'   totalShrubCov, totalHerbaceousCov (fractions, 0-1).
+#'   totalShrubCov, totalHerbaceousCov and rapTreeCov (fractions, 0-1).
 #' @examples
 #' vmc <- "m25.51"
 #' year <- 2021
@@ -702,8 +733,9 @@ load_hybrid_cover <- function(vmc, year = 2021, tree_cutoff = 10) {
   shrub <- terra::ifel(rap_usable, rap_shrub, modeled$totalShrubCov)
   herb <- terra::ifel(rap_usable, rap_herb, modeled$totalHerbaceousCov)
 
-  out <- c(tree, shrub, herb) / 100
-  names(out) <- c("totalTreeCov", "totalShrubCov", "totalHerbaceousCov")
+  out <- c(tree, shrub, herb, rap_tree) / 100
+  names(out) <- c("totalTreeCov", "totalShrubCov", "totalHerbaceousCov",
+                  "rapTreeCov")
   out
 }
 
@@ -739,11 +771,63 @@ cover_vmc_for_prediction <- function(vd, cover_source, specs = data_specs) {
   vmc
 }
 
+#' Forest model and blending cutoffs behind a modeled cover version
+#'
+#' The tree cover of modeled cover version `cover_vmc` (load_modeled_cover())
+#' is a combined tree cover (04_combine_tree.R), which blends a forest and a
+#' non-forest tree cover model with weights from a forest classification
+#' model. This follows cover_specs$combined from `cover_vmc` (all -> tree_all
+#' -> tree) to that combined tree cover, and returns its forest
+#' classification model and the blending cutoffs 04_combine_tree.R saved, so
+#' other models can be blended with the same weights
+#' (BiomassQuantity/Fit/03_blend_predictions.R, blend_weight()).
+#'
+#' @param cover_vmc Version in `cover_specs$combined$all`, e.g. "m25.51".
+#' @param specs The `cover_specs` list (Functions/models/cover_specs.R).
+#' @return One-row tibble: tree_vmc (version in cover_specs$combined$tree),
+#'   forest_vc and forest_vmc (data and model version of the forest
+#'   classification model), forest_score (its score layer, "prob" or
+#'   "cover"), forest_threshold, score_low, score_high and blend_prop.
+#' @examples
+#' cover_vmc <- "m25.51"
+#' specs <- cover_specs
+#' forest_blend_params(cover_vmc = cover_vmc, specs = specs)
+forest_blend_params <- function(cover_vmc, specs = cover_specs) {
+  all_comp <- specs$combined$all[[cover_vmc]]$components
+  if (is.null(all_comp)) stop("no spec for cover_specs$combined$all$", cover_vmc)
+  tree_all_vmc <- all_comp$vmc[all_comp$component == "tree_all"]
+  tree_all_comp <- specs$combined$tree_all[[tree_all_vmc]]$components
+  tree_vmc <- tree_all_comp$vmc[tree_all_comp$component == "tree"]
+  tree_comp <- specs$combined$tree[[tree_vmc]]$components
+  forest <- tree_comp[tree_comp$component == "forest", ]
+  stopifnot(nrow(forest) == 1,
+            forest$cover_type == "classification",
+            forest$cover_model == "forest")
+
+  # written by 04_combine_tree.R: one row per component model, each with the
+  # same blending parameters
+  blend <- readr::read_csv(combined_tree_path(tree_vmc, "blend"),
+                           show_col_types = FALSE)
+  blend <- blend[blend$component == "forest", ]
+  # the saved cutoffs must be for the forest model the spec names now
+  stopifnot(nrow(blend) == 1, blend$vc == forest$vc,
+            blend$vmc == forest$vmc)
+
+  tibble::tibble(tree_vmc = tree_vmc,
+                 forest_vc = forest$vc,
+                 forest_vmc = forest$vmc,
+                 forest_score = blend$forest_score,
+                 forest_threshold = blend$forest_threshold,
+                 score_low = blend$score_low,
+                 score_high = blend$score_high,
+                 blend_prop = blend$blend_prop)
+}
+
 #' Load total tree, shrub and herbaceous cover (fractions, 0-1)
 #'
 #' @param cover_source "rap" (RAP v3 means: herbaceous 2000-2023, tree and
 #'   shrub 2019-2023, the GEDI period), "model" (`load_modeled_cover()`) or
-#'   "hybrid" (`load_hybrid_cover()`).
+#'   "hybrid" (`load_hybrid_cover()`; also has a rapTreeCov layer).
 #' @param cover_vmc Version in `cover_specs$combined$all`; required for
 #'   "model" and "hybrid", must be NULL for "rap".
 #' @param root Root path for large files.
@@ -1124,31 +1208,6 @@ read_scale_params <- function(root = paths$large) {
   out
 }
 
-
-#' Path to a fitted cover model file
-#'
-#' The file name is defined only here, so the fitting, prediction and
-#' diagnostics scripts can't drift apart.
-#'
-#' @param cover_type Model family: "classification", "cover" or "proportion".
-#' @param cover_model Model within the family, e.g. "forest".
-#' @param vc Cover data version, e.g. "c01".
-#' @param vmc Cover model version, e.g. "m01".
-#' @param root Root path for large files.
-#' @return File path (character).
-#' @examples
-#' cover_type <- "classification"
-#' cover_model <- "forest"
-#' vc <- "c01"
-#' vmc <- "m01"
-#' root <- paths$large
-#' cover_model_path(cover_type = cover_type, cover_model = cover_model,
-#'                  vc = vc, vmc = vmc, root = root)
-cover_model_path <- function(cover_type, cover_model, vc, vmc,
-                             root = paths$large) {
-  file.path(root, "Data_processed", "CoverData", "Fit",
-            paste0(cover_type, "_", cover_model, "_", vc, "-", vmc, ".rds"))
-}
 
 #' Read a fitted cover model
 #'

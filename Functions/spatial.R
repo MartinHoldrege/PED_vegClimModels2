@@ -188,3 +188,67 @@ gcm_deltas <- function(preds, hist) {
                     rank == ceiling(dplyr::n() / 2) ~ "median",
                     rank == dplyr::n() ~ "highest"))
 }
+
+#' Files for the GCMs of one RCP and period, from each GCM's predictions
+#'
+#' For BiomassQuantity/Fit/02_predict_rasters.R and 03_blend_predictions.R:
+#' every layer of every GCM in one SpatRaster, the per-cell summary across
+#' GCMs, and each GCM's change from gridMET (gcm_deltas()), ranked
+#' separately for each layer.
+#'
+#' @param preds Named list, one element per GCM (named by GCM): SpatRaster of
+#'   the prediction layers (e.g. predicted_totalBio, totalTree), the same
+#'   layers as `pred_gridmet`.
+#' @param pred_gridmet SpatRaster of the gridMET predictions (the historical
+#'   for the changes), on the same grid.
+#' @return List: `all` (SpatRaster, layers <layer>_<gcm>), `summary`
+#'   (SpatRaster, layers <layer>_min, <layer>_median, <layer>_max: across
+#'   GCMs, per cell) and `deltas` (tibble: gcm_deltas() of each layer, with a
+#'   `layer` column).
+#' @examples
+#' pred_gridmet <- terra::rast(nrows = 3, ncols = 3, nlyrs = 2,
+#'                             vals = 1:18)
+#' names(pred_gridmet) <- c("total", "total_potential")
+#' preds <- list(gcmA = pred_gridmet + 1, gcmB = pred_gridmet - 2,
+#'               gcmC = pred_gridmet * 2)
+#' gcm_outputs(preds = preds, pred_gridmet = pred_gridmet)
+gcm_outputs <- function(preds, pred_gridmet) {
+  layers <- names(pred_gridmet)
+  gcms <- names(preds)
+  stopifnot(!is.null(gcms),
+            all(purrr::map_lgl(preds, \(p) identical(names(p), layers))))
+
+  # rearranged by layer: one SpatRaster per layer, one layer per GCM
+  by_layer <- purrr::map(layers, \(lyr) {
+    r <- terra::rast(purrr::map(preds, \(p) p[[lyr]]))
+    names(r) <- gcms
+    r
+  })
+  names(by_layer) <- layers
+
+  # layers <layer>_<gcm>
+  all_r <- purrr::map(layers, \(lyr) {
+    r <- by_layer[[lyr]]
+    names(r) <- paste0(lyr, "_", gcms)
+    r
+  }) |>
+    terra::rast()
+
+  # across GCMs, per cell
+  summary_r <- purrr::map(layers, \(lyr) {
+    r <- by_layer[[lyr]]
+    out <- c(min(r), median(r), max(r))
+    names(out) <- paste0(lyr, c("_min", "_median", "_max"))
+    out
+  }) |>
+    terra::rast()
+
+  # change from gridMET, ranked separately for each layer
+  deltas <- purrr::map(layers, \(lyr) {
+    gcm_deltas(by_layer[[lyr]], pred_gridmet[[lyr]]) |>
+      dplyr::mutate(layer = lyr, .before = 1)
+  }) |>
+    dplyr::bind_rows()
+
+  list(all = all_r, summary = summary_r, deltas = deltas)
+}

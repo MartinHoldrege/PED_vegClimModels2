@@ -6,11 +6,11 @@ source('Functions/general.R')
 
 # params ------------------------------------------------------------------
 
-run_fit_model <- FALSE
-run_predict_rasters <- FALSE
+run_fit_model <- TRUE
+run_predict_rasters <- TRUE
 run_model_diagnostics <- TRUE
-run_spatial_diagnostics <- FALSE
-run_model_comparison <-  TRUE
+run_spatial_diagnostics <- TRUE
+run_model_comparison <-  FALSE
 run_explore_dat_samp <- FALSE
 
 # if TRUE, only predict with the cover source used for fitting;
@@ -19,7 +19,7 @@ predict_native_only <- FALSE
 
 
 # with PFTs to fit model to?
-fit_woody = TRUE
+fit_woody = FALSE
 fit_herb = TRUE
 
 # simulation specific
@@ -35,7 +35,9 @@ run_model_diagnostics_sim <- FALSE
 
 # repo updated to only work w/ separate herb/biomass models
 # meaning: vd >= d05, vp >= p04, and vm >= 0
-suffixes <- c('d10-p04.2-m13.1') 
+# herbaceous models fit to non-forest (d10.1) and forest (d10.2), and their
+# blend (d10.12; must come after its components)
+suffixes <- c('d10.1-p04.2-m13.1', 'd10.2-p04.2-m13.1', 'd10.12-p04.2-m21.1')
 
 # comparison tuples: each element is a vector of equal length.
 # Each index defines one comparison (suffix1 vs suffix2, cs1 vs cs2).
@@ -92,6 +94,10 @@ for (suffix in suffixes) {
   
   if(hw_type) {
     model_types0 <- names(model_specs[[opts_l$vm]])
+    # some data versions are for some model types only (data_specs
+    # model_types, e.g. d10.1 is herbaceous only)
+    vd_types <- data_specs[[opts_l$vd]]$model_types
+    if (!is.null(vd_types)) model_types0 <- intersect(model_types0, vd_types)
     
     model_types <- vector('character')
     if(fit_herb & ('herb' %in% model_types0))  {
@@ -121,6 +127,12 @@ for (suffix in suffixes) {
   cmdargs <- create_cmdargs(opts_l, fit_herb = fit_herb2, 
                             fit_woody = fit_woody2)
 
+  # a blend (data_specs and model_specs blend, e.g. d10.12-p04.2-m21.1) has
+  # no fit of its own: its components (e.g. d10.1 and d10.2, earlier in
+  # `suffixes`) are fit and predicted, and Fit/03_blend_predictions.R blends
+  # their predictions
+  is_blend <- !is.null(data_specs[[opts_l$vd]]$blend)
+
   # passed to rmd
   prms_model_diagnostics <- list(
     model_version = opts_l$vm,
@@ -143,7 +155,7 @@ for (suffix in suffixes) {
   
   # * Fit -------------------------------------------------------------------
   
-  if(run_fit_model) {
+  if(run_fit_model & !is_blend) {
     p <- if(hw_type) {
       "Analysis/BiomassQuantity/Fit/01_fit_model_hw.R"
     } else {
@@ -169,10 +181,14 @@ if (native_cover == "hybrid") {
   
 if(run_predict_rasters & hw_type) {
 
-  
+  p_predict <- if (is_blend) {
+    'Analysis/BiomassQuantity/Fit/03_blend_predictions.R'
+  } else {
+    'Analysis/BiomassQuantity/Fit/02_predict_rasters.R'
+  }
   for (model_type in model_types) {
     for (cs in predict_cover_sources) {
-      callr::rscript('Analysis/BiomassQuantity/Fit/02_predict_rasters.R',
+      callr::rscript(p_predict,
                      cmdargs = create_cmdargs(opts_l, model_type = model_type,
                                               cover_source = cs))
     }
@@ -181,7 +197,8 @@ if(run_predict_rasters & hw_type) {
   
   # Evaluate ----------------------------------------------------------------
   
-if(run_model_diagnostics) {
+# (needs a fit; for a blend, look at its components)
+if(run_model_diagnostics & !is_blend) {
   #dir.create(file.path(output_dir, 'Evaluate'), recursive = TRUE)
   if(hw_type) {
     for (model_type in model_types) {

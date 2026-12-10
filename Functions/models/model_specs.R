@@ -202,6 +202,16 @@ model_specs <- list(
       cv = list(select_rule = "min", # lambda with the lowest CV error
                 en_alpha = 0.5)
     )
+  ),
+  # m2x.x: blends (Fit/03_blend_predictions.R), no model of their own. Used
+  # with a blend data version (data_specs blend, e.g. d10.12): the model
+  # version fit to its non-forest and to its forest data version
+  # (blend_component_suffixes())
+  # m13.1 for both
+  'm21.1' = list(
+    herb = list(
+      blend = c(nonforest = "m13.1", forest = "m13.1")
+    )
   )
 )
 
@@ -270,6 +280,12 @@ purer_specs = list(
 # alt_vd$model: the data version with the same pixels and modeled cover, used
 # to predict and evaluate with modeled cover (cover_vmc_for_prediction(),
 # Evaluate/01_model_diagnostics_hw.Rmd)
+# parent and rows: a subset of the parent's data, the rows where `rows` (a
+# quoted condition) is TRUE (read_analysis_ready_hw()); no file of its own
+# blend: the non-forest and forest data versions of a blend
+# (Fit/03_blend_predictions.R; model_specs blend); no data of its own
+# model_types: the model types the data version is for (main.R); NULL for
+# both
 data_specs <- list(
   'd05' = list(
     n_sample = 500000,
@@ -312,6 +328,34 @@ data_specs <- list(
     n_sample = NULL,
     k_regions = "L3",
     run_herb = TRUE,
+    cover_source = "hybrid",
+    cover_vmc = "m25.51",
+    alt_vd = list(model = "d09")
+  ),
+  # d10 split for separate herbaceous models in non-forest and forest, by the
+  # RAP tree cover load_hybrid_cover() splits on (its tree_cutoff, 10%): d10.1
+  # has RAP herbaceous cover, d10.2 modeled herbaceous cover. Predicted and
+  # evaluated with modeled cover, as d10
+  'd10.1' = list(
+    parent = "d10",
+    rows = quote(rapTreeCov < 0.1),
+    model_types = "herb",
+    cover_source = "hybrid",
+    cover_vmc = "m25.51",
+    alt_vd = list(model = "d09")
+  ),
+  'd10.2' = list(
+    parent = "d10",
+    rows = quote(rapTreeCov >= 0.1),
+    model_types = "herb",
+    cover_source = "hybrid",
+    cover_vmc = "m25.51",
+    alt_vd = list(model = "d09")
+  ),
+  # blend of the models fit to d10.1 (non-forest) and d10.2 (forest)
+  'd10.12' = list(
+    blend = c(nonforest = "d10.1", forest = "d10.2"),
+    model_types = "herb",
     cover_source = "hybrid",
     cover_vmc = "m25.51",
     alt_vd = list(model = "d09")

@@ -64,6 +64,13 @@ if(is.character(k_regions)) {
   r_herb_stack <- c(r_herb_stack, rasters$region)
 }
 
+# hybrid cover: also the RAP tree cover that decided whether herbaceous cover
+# came from RAP or from the cover models (load_hybrid_cover()), for splitting
+# the data (data_specs rows, e.g. d10.1)
+if (cover_source == "hybrid") {
+  r_herb_stack <- c(r_herb_stack, r_cover[["rapTreeCov"]])
+}
+
 # mask to valid LCMAP pixels
 r_herb_stack <- terra::mask(r_herb_stack, mask_lcmap, maskvalues = c(NA, 0))
 
@@ -80,8 +87,17 @@ if(is.numeric(n_sample)) {
     xy = TRUE
   ) 
 } else if(is.null(n_sample)) {
-  df_herb <- terra::as.data.frame(r_herb_stack, xy = TRUE) |> 
-    drop_na()
+  # keep rows where only rapTreeCov is NA, so adding it doesn't change the
+  # rows: where RAP tree cover is NA, load_hybrid_cover() can still give
+  # modeled herbaceous cover (terra::ifel() returns its "no" value where the
+  # test is NA). Such rows are in neither subset (select_rows() drops NA)
+  df_herb <- terra::as.data.frame(r_herb_stack, xy = TRUE) |>
+    drop_na(-any_of("rapTreeCov"))
+}
+
+if (cover_source == "hybrid") {
+  cat("  Herbaceous rows with NA rapTreeCov:", sum(is.na(df_herb$rapTreeCov)),
+      "\n")
 }
 
 # rename response for model compatibility

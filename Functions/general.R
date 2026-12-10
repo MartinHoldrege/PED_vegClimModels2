@@ -70,6 +70,50 @@ create_cmdargs <- function(x, model_type = NULL, cover_source = NULL,
   }
   out
 }
+
+#' Suffixes of the two component models of a blend
+#'
+#' A blend (Fit/03_blend_predictions.R) combines a model fit to the
+#' non-forest and one fit to the forest part of a data version.
+#' `data_specs[[vd]]$blend` names the two data versions,
+#' `model_specs[[vm]][[model_type]]$blend` the model version fit to each.
+#' Both components use the blend's purer version `vp`.
+#'
+#' @param model_type "herb" or "woody".
+#' @param vd,vp,vm Data, purer and model version of the blend, e.g. "d10.12",
+#'   "p04.2", "m21.1".
+#' @param d_specs,m_specs The data_specs and model_specs lists
+#'   (Functions/models/model_specs.R).
+#' @return Named character vector, c(nonforest = , forest = ), of model
+#'   suffixes as load_fit() takes them, e.g. "herb_d10.1-p04.2-m13.1"; NULL
+#'   if `vd` isn't a blend.
+#' @examples
+#' model_type <- "herb"
+#' vd <- "d10.12"
+#' vp <- "p04.2"
+#' vm <- "m21.1"
+#' d_specs <- data_specs
+#' m_specs <- model_specs
+#' blend_component_suffixes(model_type = model_type, vd = vd, vp = vp,
+#'                          vm = vm, d_specs = d_specs, m_specs = m_specs)
+blend_component_suffixes <- function(model_type, vd, vp, vm,
+                                     d_specs = data_specs,
+                                     m_specs = model_specs) {
+  d_blend <- d_specs[[vd]]$blend
+  m_blend <- m_specs[[vm]][[model_type]]$blend
+  # a blend data version only goes with a blend model version, and vice versa
+  if (is.null(d_blend) != is.null(m_blend)) {
+    stop("only one of data_specs[['", vd, "']] and model_specs[['", vm,
+         "']]$", model_type, " has a blend entry")
+  }
+  if (is.null(d_blend)) return(NULL)
+
+  parts <- c("nonforest", "forest")
+  stopifnot(setequal(names(d_blend), parts), setequal(names(m_blend), parts))
+  out <- paste0(model_type, "_", d_blend[parts], "-", vp, "-", m_blend[parts])
+  names(out) <- parts
+  out
+}
 # misc --------------------------------------------------------------------
 
 

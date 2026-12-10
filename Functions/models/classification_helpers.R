@@ -40,6 +40,33 @@ select_rows <- function(dat, rows) {
 }
 
 
+#' Weight on the forest model when blending forest and non-forest predictions
+#'
+#' 0 where the forest model's score is at or below `score_low`, 1 at or above
+#' `score_high`, and linear in between, through 0.5 at `threshold` (the
+#' forest threshold). Used for the tree cover models (04_combine_tree.R) and
+#' the biomass models (BiomassQuantity/Fit/03_blend_predictions.R).
+#'
+#' @param score Score(s) of the forest model: probability of forest, or %
+#'   cover for continuous forest models.
+#' @param score_low,threshold,score_high Scores where the weight is 0, 0.5
+#'   and 1.
+#' @return Numeric vector of weights (0-1), as long as `score`; NA where
+#'   `score` is NA.
+#' @examples
+#' score <- c(0.1, 0.4, 0.45, 0.5, 0.55, 0.9, NA)
+#' score_low <- 0.4
+#' threshold <- 0.5
+#' score_high <- 0.6
+#' blend_weight(score = score, score_low = score_low, threshold = threshold,
+#'              score_high = score_high)
+blend_weight <- function(score, score_low, threshold, score_high) {
+  stopifnot(score_low < threshold, threshold < score_high)
+  stats::approx(x = c(score_low, threshold, score_high), y = c(0, 0.5, 1),
+                xout = score, rule = 2)$y
+}
+
+
 #' Probability cutoff that turns predictions into classes
 #'
 #' Wraps `PresenceAbsence::optimal.thresholds()`. With method "PredPrev=Obs"

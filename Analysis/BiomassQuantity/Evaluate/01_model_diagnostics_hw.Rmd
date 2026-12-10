@@ -71,6 +71,17 @@ n_pft <- length(m1$fit$spec$cover_cols)
 data_obj <- read_analysis_ready_hw(vd = eval_vd, model_type = model_type,
                                    only_dataframe = FALSE)
 
+if (eval_vd != vd) {
+  # the data the model was fit to
+  data_vd <- read_analysis_ready_hw(vd = vd, model_type = model_type,
+                                    only_dataframe = TRUE)
+  # a model fit to a subset of a data version (data_specs parent and rows,
+  # e.g. d10.1) is evaluated on the cells of that subset only
+  if (!is.null(data_specs[[vd]]$parent)) {
+    data_obj$data <- semi_join(data_obj$data, data_vd, by = c("x", "y"))
+  }
+}
+
 dat_full <- data_obj$data
 set.seed(123) # for the subsample below and later random draws
 if(nrow(dat_full) > 5e5) {
@@ -90,10 +101,7 @@ if(eval_vd == vd) {
   dat_train <- data_obj$data[m1$train_idx, ]
 } else {
   # the eval vd might have slightly different rows b/ masking
-  # etc. so need to base on the actual coordinates
-  data_vd <- read_analysis_ready_hw(vd = vd, 
-                                    model_type = model_type,
-                                    only_dataframe = TRUE)
+  # etc. so need to base on the actual coordinates (data_vd read above)
   stopifnot(max(m1$train_idx) <= nrow(data_vd))
   train_xy <- data_vd[m1$train_idx, c("x", "y")]
   dat_train <- data_obj$data |> 
