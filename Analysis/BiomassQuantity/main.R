@@ -6,10 +6,10 @@ source('Functions/general.R')
 
 # params ------------------------------------------------------------------
 
-run_fit_model <- TRUE
-run_predict_rasters <- TRUE
+run_fit_model <- FALSE
+run_predict_rasters <- FALSE
 run_model_diagnostics <- TRUE
-run_spatial_diagnostics <- TRUE
+run_spatial_diagnostics <- FALSE
 run_model_comparison <-  FALSE
 run_explore_dat_samp <- FALSE
 
@@ -36,8 +36,8 @@ run_model_diagnostics_sim <- FALSE
 # repo updated to only work w/ separate herb/biomass models
 # meaning: vd >= d05, vp >= p04, and vm >= 0
 # herbaceous models fit to non-forest (d10.1) and forest (d10.2), and their
-# blend (d10.12; must come after its components)
-suffixes <- c('d10.1-p04.2-m13.1', 'd10.2-p04.2-m13.1', 'd10.12-p04.2-m21.1')
+# blends (d10.12; must come after their components).
+suffixes <- c('d10.12-p04.2-m21.1', 'd10.12-p04.2-m21.2')
 
 # comparison tuples: each element is a vector of equal length.
 # Each index defines one comparison (suffix1 vs suffix2, cs1 vs cs2).
@@ -197,10 +197,16 @@ if(run_predict_rasters & hw_type) {
   
   # Evaluate ----------------------------------------------------------------
   
-# (needs a fit; for a blend, look at its components)
-if(run_model_diagnostics & !is_blend) {
+if(run_model_diagnostics) {
   #dir.create(file.path(output_dir, 'Evaluate'), recursive = TRUE)
   if(hw_type) {
+    # a blend has no fit of its own, so its own report (built from its
+    # components' fits)
+    p_diagnostics <- if (is_blend) {
+      "Analysis/BiomassQuantity/Evaluate/01_model_diagnostics_blend.Rmd"
+    } else {
+      "Analysis/BiomassQuantity/Evaluate/01_model_diagnostics_hw.Rmd"
+    }
     for (model_type in model_types) {
       for (cs in predict_cover_sources) {
         prms <- prms_model_diagnostics
@@ -210,7 +216,7 @@ if(run_model_diagnostics & !is_blend) {
         out_suffix <- make_suffix(prms)
         if (cs != 'rap') out_suffix <- paste0(out_suffix, "_cov-", cs)
         rmarkdown::render(
-          "Analysis/BiomassQuantity/Evaluate/01_model_diagnostics_hw.Rmd",
+          p_diagnostics,
           knit_root_dir = knit_root_dir,
           params = prms,
           output_dir = file.path(output_dir, 'Evaluate'),

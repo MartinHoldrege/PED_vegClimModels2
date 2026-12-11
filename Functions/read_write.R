@@ -823,6 +823,63 @@ forest_blend_params <- function(cover_vmc, specs = cover_specs) {
                  blend_prop = blend$blend_prop)
 }
 
+#' Weight on the forest model of a biomass blend, for one climate
+#'
+#' In a blend (BiomassQuantity/Fit/03_blend_predictions.R), each cell gets
+#' weight * forest model + (1 - weight) * non-forest model. The weight
+#' depends on the blend's weight type (blend_weight_type()):
+#' - "forest_prob": from the forest classification model's probability of
+#'   forest, with the cutoffs of the tree cover blend (forest_blend_params(),
+#'   blend_weight()): 0 in clear non-forest, 1 in clear forest, linear across
+#'   a narrow band at the forest boundary.
+#' - "tree_cover": the modeled tree cover as a fraction
+#'   (load_modeled_cover()), e.g. 0.3 where tree cover is 30%, and 0 where
+#'   the zero-tree layer set tree cover to 0.
+#'
+#' @param weight_type "forest_prob" or "tree_cover".
+#' @param cover_vmc Version in `cover_specs$combined$all` of the modeled
+#'   cover the blend's component models were predicted with, e.g. "m25.51".
+#' @param scenario "current", "gridmet" or "<rcp>_<period>".
+#' @param gcm GCM name for "<rcp>_<period>"; NULL for "current" and
+#'   "gridmet".
+#' @return Single-layer SpatRaster named weight (0-1), on the grid of the
+#'   cover model predictions. For "current" that is the climate raster's grid,
+#'   so align_raster() it to the snap grid.
+#' @examples
+#' weight_type <- "tree_cover"
+#' cover_vmc <- "m25.51"
+#' scenario <- "current"
+#' gcm <- NULL
+#' blend_weight_raster(weight_type = weight_type, cover_vmc = cover_vmc,
+#'                     scenario = scenario, gcm = gcm)
+blend_weight_raster <- function(weight_type, cover_vmc, scenario = "current",
+                                gcm = NULL) {
+  stopifnot(weight_type %in% c("forest_prob", "tree_cover"),
+            is.null(gcm) == (scenario %in% c("current", "gridmet")))
+
+  if (weight_type == "forest_prob") {
+    fb <- forest_blend_params(cover_vmc)
+    r <- terra::rast(cover_pred_path("classification", "forest", fb$forest_vc,
+                                     fb$forest_vmc, scenario))
+    # current and gridmet: a score and a class layer; futures: one score
+    # layer per GCM
+    score <- if (is.null(gcm)) r[[fb$forest_score]] else r[[gcm]]
+    w <- blend_weight(terra::values(score, mat = FALSE),
+                      score_low = fb$score_low,
+                      threshold = fb$forest_threshold,
+                      score_high = fb$score_high)
+    out <- terra::rast(score, vals = w)
+  } else {
+    out <- load_modeled_cover(cover_vmc, scenario = scenario,
+                              gcm = gcm)[["totalTreeCov"]]
+  }
+
+  w_range <- terra::global(out, c("min", "max"), na.rm = TRUE)
+  stopifnot(w_range$min >= 0, w_range$max <= 1)
+  names(out) <- "weight"
+  out
+}
+
 #' Load total tree, shrub and herbaceous cover (fractions, 0-1)
 #'
 #' @param cover_source "rap" (RAP v3 means: herbaceous 2000-2023, tree and

@@ -1,0 +1,482 @@
+---
+title: "Model Diagnostics: Blended Model"
+author: "Martin Holdrege"
+date: "`r Sys.Date()`"
+params:
+  model_type: "herb"
+  data_version: "d10.12"
+  purer_version: 'p04.2'
+  model_version: "m21.2"
+  cover_source: NULL
+  quantile_vars: !r c("MAT", "MAP", "PrecipTempCorr", "awc", "isothermality")
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE,
+                      fig.width = 8, fig.height = 5)
+```
+
+## Purpose
+
+Diagnostics for a blend of two cwexp biomass models (Fit/03_blend_predictions.R):
+a model fit to the non-forest part of a data version and one fit to the forest
+part, combined as
+
+  biomass = w * forest model + (1 - w) * non-forest model,
+
+where w, the weight on the forest model, depends on the blend's weight type:
+"forest_prob" (from the forest classification model, across a narrow band at
+the forest boundary) or "tree_cover" (the modeled tree cover, 0-1). Here the
+blend is evaluated at the pixels of both components' data versions, with
+modeled cover (the evaluation data version, alt_vd), and each pixel gets the
+weight of its cell under current climate (blend_weight_raster()), as in the
+blended rasters.
+
+Ported from 01_model_diagnostics_hw.Rmd. Left out: CV holdout error (the two
+components have different folds), lambda selection, coefficients and
+log-likelihood plots (see each component's own report).
+
+## Setup
+
+```{r source-and-load}
+source("Functions/init.R")
+library(patchwork)
+source_functions()
+theme_set(theme_bw())
+
+vm <- params$model_version
+vd <- params$data_version
+vp <- params$purer_version
+model_type <- params$model_type
+quantile_vars <- params$quantile_vars
+
+# blends are predicted and evaluated with modeled cover only
+cover_source <- "model"
+stopifnot(is.null(params$cover_source) || params$cover_source == cover_source)
+eval_vd <- data_specs[[vd]]$alt_vd[[cover_source]]
+if (is.null(eval_vd)) {
+  stop("No alt_vd entry for cover_source 'model' in data_specs[['", vd, "']]")
+}
+
+suffix <- paste0(model_type, "_", paste(vd, vp, vm, sep = "-"))
+comp_suffixes <- blend_component_suffixes(model_type, vd, vp, vm)
+if (is.null(comp_suffixes)) stop(suffix, " is not a blend")
+comp_vds <- data_specs[[vd]]$blend # data version of each component
+weight_type <- blend_weight_type(model_type, vm)
+cover_vmc <- cover_vmc_for_prediction(vd, cover_source)
+
+# --- component fits, and their blend ---
+fits <- map(comp_suffixes, load_fit)
+stopifnot(map_chr(fits, \(f) f$cover_vmc) == cover_vmc)
+blend <- cwexp_blend(nonforest = fits$nonforest$fit, forest = fits$forest$fit)
+cover_cols <- blend$spec$cover_cols
+# potential biomass (cover = 100%) below is computed for one cover group
+stopifnot(length(cover_cols) == 1)
+
+# --- cells of each component's data, and each component's training rows ---
+comp_cells <- list()
+comp_train_xy <- list()
+for (part in names(comp_vds)) {
+  data_part <- read_analysis_ready_hw(vd = comp_vds[[part]],
+                                      model_type = model_type,
+                                      only_dataframe = TRUE)
+  train_idx <- fits[[part]]$train_idx
+  stopifnot(max(train_idx) <= nrow(data_part))
+  comp_cells[[part]] <- tibble(x = data_part$x, y = data_part$y, part = part)
+  comp_train_xy[[part]] <- data_part[train_idx, c("x", "y")]
+}
+rm(data_part)
+comp_cells <- bind_rows(comp_cells)
+# each cell is in one component's data only
+stopifnot(!anyDuplicated(comp_cells[, c("x", "y")]))
+
+part_labels <- c(
+  nonforest = paste0("Non-forest cells (", comp_vds[["nonforest"]], ")"),
+  forest = paste0("Forest cells (", comp_vds[["forest"]], ")")
+)
+
+# --- evaluation data: modeled cover, at the cells of either component ---
+data_obj <- read_analysis_ready_hw(vd = eval_vd, model_type = model_type,
+                                   only_dataframe = FALSE)
+scale_df <- data_obj$scale
+
+# in most cases this isn't dropping any rows:
+dat_all <- inner_join(data_obj$data, comp_cells, by = c("x", "y")) 
+rm(data_obj)
+
+# --- weight on the forest model in each cell, current climate ---
+w_current <- blend_weight_raster(weight_type, cover_vmc,
+                                 scenario = "current") |>
+  align_raster(read_mask())
+dat_all$blend_weight <- terra::extract(
+  w_current, as.matrix(dat_all[, c("x", "y")])
+)$weight
+cat("Rows dropped for having no weight:", sum(is.na(dat_all$blend_weight)),
+    "\n")
+dat_all <- filter(dat_all, !is.na(blend_weight))
+
+#' Add observed, and predictions of the blend and of each component alone
+#'
+#' @param dat Data with predictors, cover and blend_weight.
+#' @return dat with observed, predicted (blend), pred_nonforest,
+#'   pred_forest, and the same three for potential biomass (cover = 100%):
+#'   potential, potential_nonforest, potential_forest.
+add_predictions <- function(dat) {
+  dat_potential <- dat
+  dat_potential[[cover_cols]] <- 1
+  dat |>
+    mutate(observed = totalBio,
+           predicted = predict(blend, dat),
+           pred_nonforest = predict(blend$nonforest, dat),
+           pred_forest = predict(blend$forest, dat),
+           potential = predict(blend, dat_potential),
+           potential_nonforest = predict(blend$nonforest, dat_potential),
+           potential_forest = predict(blend$forest, dat_potential))
+}
+
+set.seed(123) # for the subsample below
+dat_full <- dat_all
+if (nrow(dat_full) > 5e5) {
+  dat_full <- dat_full[sample.int(nrow(dat_full), size = 5e5), ]
+}
+dat_full <- add_predictions(dat_full)
+
+# --- training (purer) rows of either component, with modeled cover ---
+dat_train <- dat_all |>
+  inner_join(bind_rows(comp_train_xy), by = c("x", "y")) |>
+  add_predictions()
+```
+
+```{r unstandardize}
+dat_full_orig <- unstandardize(dat_full, scale_df)
+dat_train_orig <- unstandardize(dat_train, scale_df)
+
+# prediction columns, by model
+pred_cols <- c("Blend" = "predicted",
+               "Non-forest model alone" = "pred_nonforest",
+               "Forest model alone" = "pred_forest")
+potential_cols <- c("Blend" = "potential",
+                    "Non-forest model alone" = "potential_nonforest",
+                    "Forest model alone" = "potential_forest")
+```
+
+```{r print-config}
+cat("Model type:", model_type, "\n")
+cat("Blend model version:", vm, "\n")
+cat("Weight on the forest model:", weight_type, "\n")
+cat("Data version (blend):", vd, "\n")
+cat("Data version (evaluation):", eval_vd, "\n")
+cat("Purer version:", vp, "\n")
+for (part in names(comp_suffixes)) {
+  cat("Component (", part, "): ", comp_suffixes[[part]], "\n",
+      "  Formula: ", deparse1(fits[[part]]$config$model$formula), "\n",
+      sep = "")
+}
+cat("Cover variables:", cover_cols, "\n")
+cat("N training (either component):", nrow(dat_train), "\n")
+cat("N of (fuller data) for plotting:", nrow(dat_full), "\n")
+```
+
+## 1. Weight on the Forest Model
+
+1 - weight for nonforest model. 
+
+```{r map-weight, fig.width=10, fig.height=6}
+plot_map_conus(
+  w_current,
+  colorscale = scale_fill_viridis_c(name = "Weight on\nforest model",
+                                    limits = c(0, 1)),
+  title = paste0("Weight on the forest model (", weight_type,
+                 "), current climate"),
+  inset_hist = TRUE
+)
+```
+
+```{r weight-by-cells}
+dat_full |>
+  mutate(cells = part_labels[part]) |>
+  summarise(n = n(),
+            mean_weight = mean(blend_weight),
+            pct_weight_0 = 100 * mean(blend_weight == 0),
+            pct_weight_1 = 100 * mean(blend_weight == 1),
+            .by = cells) |>
+  knitr::kable(digits = 2,
+               caption = "Weight on the forest model, by the cells of each component")
+```
+
+```{r weight-across-climate, fig.width=10, fig.height=7}
+quant_weight <- predvars2deciles(
+  df = dat_full_orig,
+  response_vars = "blend_weight",
+  pred_vars = quantile_vars,
+  summary_fun = "mean"
+)
+
+ggplot(quant_weight, aes(x = mean_value, y = blend_weight)) +
+  geom_point(size = 0.75) +
+  facet_wrap(~name, scales = "free_x") +
+  labs(x = "mean of quantile of predictor variable",
+       y = "Weight on the forest model (mean)",
+       title = "Weight on the forest model across climate percentiles")
+```
+
+## 2. Error on Full Dataset
+
+Predictions on all pixels of both components' data versions. This is
+optimistic, since it includes the training data of both components, but
+shows overall model behavior. The components alone are shown for comparison:
+each predicts every pixel with weight 1.
+
+```{r model-metrics}
+cell_sets <- list(dat_full,
+                  filter(dat_full, part == "nonforest"),
+                  filter(dat_full, part == "forest"))
+names(cell_sets) <- c("All cells", part_labels[["nonforest"]],
+                      part_labels[["forest"]])
+
+metrics_list <- list()
+for (cells in names(cell_sets)) {
+  for (model in names(pred_cols)) {
+    metrics_list[[paste(cells, model)]] <-
+      cv_metrics_df(cell_sets[[cells]], predicted = pred_cols[[model]]) |>
+      mutate(cells = cells, model = model)
+  }
+}
+
+bind_rows(metrics_list) |>
+  # N not rounded
+  mutate(value = if_else(metric == "N", value, signif(value, 3))) |>
+  pivot_wider(names_from = metric, values_from = value) |>
+  relocate(cells, model) |>
+  knitr::kable(caption = "Error on full dataset, by cells and model")
+```
+
+```{r obs-vs-pred-scatter, fig.width=10, fig.height=4.5}
+plot_obs_vs_pred(dat_full, title = 'Observed vs predicted total biomass (blend)',
+                 x_percentile = 0.99, y_percentile = 0.99)
+```
+
+```{r residual-plots, fig.width=10, fig.height=4.5}
+plot_residual(dat_full)
+```
+
+What is the bias in mean predictions on the original data scale?
+
+```{r mean-bias}
+mean(dat_full$totalBio) / mean(dat_full$predicted)
+
+plot_bias_ratio(dat_full)
+```
+
+## 3. 'Holdrege' plots: Total Biomass Across Climate
+
+Mean observed and predicted total biomass within percentile bins of each
+predictor variable.
+
+```{r quantile-setup}
+# decile functions expect yvar and yvar_pred naming convention
+dat_quant <- dat_full_orig |>
+  dplyr::rename(totalBio_pred = predicted)
+```
+
+```{r quantile-total-bio, fig.width=10, fig.height=7}
+fns <- c('mean', 'median')
+for (f in fns) {
+  quant_df <- predvars2deciles(
+    df = dat_quant,
+    response_vars = c("totalBio", "totalBio_pred"),
+    pred_vars = quantile_vars,
+    summary_fun = f
+  )
+  g <- decile_dotplot(
+    yvar = "totalBio",
+    df = quant_df,
+    add_predicted = TRUE,
+    ylab = paste0("Total Biomass (", f, ")"),
+    xlab = paste(f, "of quantile of predictor variable"),
+    title = "Observed vs Predicted (blend) totalBio across climate percentiles"
+  )
+  print(g)
+}
+```
+
+### Blend and each component alone
+
+```{r quantile-by-model, fig.width=10, fig.height=7}
+quant_models <- predvars2deciles(
+  df = dat_full_orig,
+  response_vars = c("totalBio", unname(pred_cols)),
+  pred_vars = quantile_vars,
+  summary_fun = "mean"
+)
+
+quant_models |>
+  select(name, decile, mean_value, totalBio, all_of(unname(pred_cols))) |>
+  pivot_longer(c(totalBio, all_of(unname(pred_cols))),
+               names_to = "source", values_to = "biomass") |>
+  mutate(source = factor(source, levels = c("totalBio", pred_cols),
+                         labels = c("Observed", names(pred_cols)))) |>
+  ggplot(aes(x = mean_value, y = biomass, color = source)) +
+  geom_point(size = 0.75) +
+  facet_wrap(~name, scales = "free_x") +
+  scale_color_manual(values = c("black", "blue", "#E69F00", "#009E73")) +
+  labs(x = "mean of quantile of predictor variable",
+       y = "Total Biomass (mean)", color = NULL,
+       title = "Observed, blend, and each component alone, across climate percentiles") +
+  theme(legend.position = "top")
+```
+
+### Training (purer) subset
+
+Same quantile plots, restricted to the training pixels of either component
+(n = `r nrow(dat_train)`).
+
+```{r quantile-train-setup}
+dat_quant_train <- dat_train_orig |>
+  dplyr::rename(totalBio_pred = predicted)
+```
+
+```{r quantile-train-total-bio, fig.width=10, fig.height=7}
+for (f in fns) {
+  quant_df_train <- predvars2deciles(
+    df = dat_quant_train,
+    response_vars = c("totalBio", "totalBio_pred"),
+    pred_vars = quantile_vars,
+    summary_fun = f
+  )
+  g <- decile_dotplot(
+    yvar = "totalBio",
+    df = quant_df_train,
+    add_predicted = TRUE,
+    ylab = paste0("Total Biomass (", f, ")"),
+    xlab = paste(f, "of quantile of predictor variable"),
+    title = paste0("Training subset: Observed vs Predicted totalBio (", f, ")")
+  )
+  print(g)
+}
+```
+
+### Filtered
+
+```{r quantile-filtered, fig.width=12, fig.height=9}
+filter_vars <- quantile_vars
+quant_df_filt <- predvars2deciles(
+  df = dat_quant,
+  response_vars = c("totalBio", "totalBio_pred"),
+  pred_vars = quantile_vars,
+  filter_var = TRUE,
+  filter_vars = filter_vars,
+  summary_fun = 'mean'
+)
+
+g <- decile_dotplot_filtered(
+  yvar = "totalBio",
+  df = quant_df_filt,
+  ylab = "Total Biomass (mean)",
+  xlab = "mean of quantile of predictor variable",
+  title = "Observed vs Predicted (blend) totalBio across climate percentiles"
+)
+print(g)
+```
+
+## 4. Potential Biomass (Cover = 100%) Across Climate
+
+Median predicted potential biomass within percentile bins of each predictor
+variable, for the blend and each component alone.
+
+```{r quantile-potential, fig.width=10, fig.height=7}
+quant_potential <- predvars2deciles(
+  df = dat_full_orig,
+  response_vars = unname(potential_cols),
+  pred_vars = quantile_vars,
+  summary_fun = "mean"
+)
+
+quant_potential |>
+  select(name, decile, mean_value, all_of(unname(potential_cols))) |>
+  pivot_longer(all_of(unname(potential_cols)),
+               names_to = "source", values_to = "biomass") |>
+  mutate(source = factor(source, levels = potential_cols,
+                         labels = names(potential_cols))) |>
+  ggplot(aes(x = mean_value, y = biomass, color = source)) +
+  geom_point(size = 0.75) +
+  facet_wrap(~name, scales = "free_x") +
+  scale_color_manual(values = c("blue", "#E69F00", "#009E73")) +
+  labs(x = "median of quantile of predictor variable",
+       y = "Potential biomass (mean, if cover = 100%)", color = NULL,
+       title = "Potential biomass across climate percentiles") +
+  theme(legend.position = "top")
+```
+
+## 5. Partial Dependence Plots
+
+For the blend, each background pixel keeps its own weight on the forest model
+(and its own cover) while the focal variable varies. Each component alone is
+shown over the same pixels.
+
+```{r pdp-functions}
+#' Partial dependence of the blend and of each component alone
+#'
+#' @param data Background data (predictors, cover, blend_weight).
+#' @return Tibble from cwexp_pdp(type = "total") with a model column, x_value
+#'   in original units.
+pdp_by_model <- function(data) {
+  pdps <- list(
+    "Blend" = cwexp_pdp(fit = blend, data = data,
+                        focal_vars = quantile_vars, type = "total"),
+    "Non-forest model alone" = cwexp_pdp(fit = blend$nonforest, data = data,
+                                         focal_vars = quantile_vars,
+                                         type = "total"),
+    "Forest model alone" = cwexp_pdp(fit = blend$forest, data = data,
+                                     focal_vars = quantile_vars,
+                                     type = "total")
+  )
+  bind_rows(pdps, .id = "model") |>
+    mutate(model = factor(model, levels = names(pdps))) |>
+    unstandardize_long(scale_df, name_col = "variable",
+                       value_col = "x_value")
+}
+
+#' Plot pdp_by_model() output, one line per model
+plot_pdp_by_model <- function(pdp_df, title, ylab) {
+  ggplot(pdp_df, aes(x = x_value, y = yhat, color = model)) +
+    geom_line(linewidth = 0.8) +
+    facet_wrap(~variable, scales = "free_x", strip.position = "bottom") +
+    scale_color_manual(values = c("blue", "#E69F00", "#009E73")) +
+    labs(x = NULL, y = ylab, color = NULL, title = title) +
+    theme(strip.placement = "outside",
+          strip.background = element_blank(),
+          legend.position = "top")
+}
+```
+
+### Total Biomass (Cover-Weighted)
+
+```{r pdp-total, fig.width=10, fig.height=6}
+pdp_total <- pdp_by_model(dat_full)
+plot_pdp_by_model(pdp_total,
+                  title = "Partial dependence: total biomass",
+                  ylab = "Predicted biomass")
+```
+
+### Potential Biomass (Cover = 100%)
+
+```{r pdp-potential, fig.width=10, fig.height=6}
+dat_full_potential <- dat_full
+dat_full_potential[[cover_cols]] <- 1
+pdp_potential <- pdp_by_model(dat_full_potential)
+plot_pdp_by_model(pdp_potential,
+                  title = "Partial dependence: potential biomass (cover = 100%)",
+                  ylab = "Potential biomass (at 100% cover)")
+```
+
+## Session Info
+
+```{r session-info}
+cat("Rendered:", format(Sys.time(), "%Y-%m-%d %H:%M:%S"), "\n")
+```

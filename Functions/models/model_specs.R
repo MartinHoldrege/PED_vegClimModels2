@@ -206,11 +206,23 @@ model_specs <- list(
   # m2x.x: blends (Fit/03_blend_predictions.R), no model of their own. Used
   # with a blend data version (data_specs blend, e.g. d10.12): the model
   # version fit to its non-forest and to its forest data version
-  # (blend_component_suffixes())
-  # m13.1 for both
+  # (blend_component_suffixes()), and how the forest model's weight is set
+  # (blend_weight_raster()): "forest_prob", from the forest classification
+  # model, across a narrow band at the forest boundary; "tree_cover", the
+  # modeled tree cover (0-1) everywhere
+  # m13.1 for both, weight from the probability of forest
   'm21.1' = list(
     herb = list(
-      blend = c(nonforest = "m13.1", forest = "m13.1")
+      blend = c(nonforest = "m13.1", forest = "m13.1"),
+      weight = "forest_prob"
+    )
+  ),
+  # as m21.1, but the forest model's weight is the modeled tree cover, so
+  # the non-forest model also fills the space between trees in forests
+  'm21.2' = list(
+    herb = list(
+      blend = c(nonforest = "m13.1", forest = "m13.1"),
+      weight = "tree_cover"
     )
   )
 )

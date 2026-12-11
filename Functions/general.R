@@ -114,6 +114,29 @@ blend_component_suffixes <- function(model_type, vd, vp, vm,
   names(out) <- parts
   out
 }
+
+#' How a blend sets the forest model's weight
+#'
+#' @param model_type "herb" or "woody".
+#' @param vm Blend model version, e.g. "m21.2".
+#' @param m_specs The model_specs list (Functions/models/model_specs.R).
+#' @return "forest_prob" or "tree_cover" (model_specs blend `weight`; see
+#'   blend_weight_raster()).
+#' @examples
+#' model_type <- "herb"
+#' vm <- "m21.2"
+#' m_specs <- model_specs
+#' blend_weight_type(model_type = model_type, vm = vm, m_specs = m_specs)
+blend_weight_type <- function(model_type, vm, m_specs = model_specs) {
+  weight_type <- m_specs[[vm]][[model_type]]$weight
+  if (is.null(weight_type)) {
+    stop("model_specs[['", vm, "']]$", model_type, " has no blend weight")
+  }
+  stopifnot(length(weight_type) == 1,
+            weight_type %in% c("forest_prob", "tree_cover"))
+  weight_type
+}
+
 # misc --------------------------------------------------------------------
 
 

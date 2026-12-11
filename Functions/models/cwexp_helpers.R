@@ -195,6 +195,68 @@ predict.cwexp_dummy <-  function(object, newdata = NULL,
   predict.cwexp_fit(object = object, newdata = data, type = type, ...)
 }
 
+#' Blend of two fitted cwexp models, for predicting at points
+#'
+#' The model behind BiomassQuantity/Fit/03_blend_predictions.R. predict()
+#' returns blend_weight * forest model + (1 - blend_weight) * non-forest
+#' model, with blend_weight (the weight on the forest model) taken from a
+#' column of newdata, e.g. blend_weight_raster() at each point. Because it
+#' has a predict() method and a spec, cwexp_pdp(type = "total") works on a
+#' blend; each row keeps its own weight while the focal variable varies.
+#'
+#' @param nonforest,forest Fitted cwexp models (load_fit()$fit), with the
+#'   same cover columns.
+#' @return List of class "cwexp_blend": nonforest, forest, and spec
+#'   (cover_cols, and a formula with every term of either model, so
+#'   cwexp_pdp() finds the default focal variables).
+#' @examples
+#' set.seed(1)
+#' dat <- data.frame(totalBio = rlnorm(5), MAT = rnorm(5), MAP = rnorm(5),
+#'                   totalHerbaceousCov = runif(5),
+#'                   blend_weight = c(0, 0.25, 0.5, 0.75, 1))
+#' make_fit <- function(formula, B) {
+#'   structure(list(spec = list(formula = formula,
+#'                              cover_cols = "totalHerbaceousCov"),
+#'                  par = list(alpha = 1, B = matrix(B))),
+#'             class = "cwexp_fit")
+#' }
+#' nonforest <- make_fit(totalBio ~ MAT + MAP, B = c(0.2, 0.5))
+#' forest <- make_fit(totalBio ~ MAT, B = -0.3)
+#' blend <- cwexp_blend(nonforest = nonforest, forest = forest)
+#' predict(blend, dat)
+cwexp_blend <- function(nonforest, forest) {
+  cover_cols <- forest$spec$cover_cols
+  stopifnot(identical(nonforest$spec$cover_cols, cover_cols))
+
+  terms_both <- union(
+    attr(stats::terms(nonforest$spec$formula), "term.labels"),
+    attr(stats::terms(forest$spec$formula), "term.labels")
+  )
+  response <- all.vars(forest$spec$formula)[1]
+  spec <- list(cover_cols = cover_cols,
+               formula = stats::reformulate(terms_both, response = response))
+
+  structure(list(nonforest = nonforest, forest = forest, spec = spec),
+            class = "cwexp_blend")
+}
+
+#' Predict from a blend of two cwexp models (cwexp_blend())
+#'
+#' @param object A "cwexp_blend" object.
+#' @param newdata Data frame with the predictor and cover columns of both
+#'   models, and blend_weight (weight on the forest model, 0-1).
+#' @param type Only "mu" (the log of a blend isn't a blend of the logs).
+#' @param ... Unused.
+#' @return Numeric vector of predictions.
+#' @export
+predict.cwexp_blend <- function(object, newdata, type = "mu", ...) {
+  stopifnot(type == "mu", "blend_weight" %in% names(newdata))
+  w <- newdata$blend_weight
+  stopifnot(!anyNA(w), all(w >= 0 & w <= 1))
+  w * predict(object$forest, newdata, type = "mu") +
+    (1 - w) * predict(object$nonforest, newdata, type = "mu")
+}
+
 # optional convenience
 cwexp_coef <- function(fit) {
   stopifnot(inherits(fit, "cwexp_fit") | inherits(fit, "cwexp_tmb_fit"))

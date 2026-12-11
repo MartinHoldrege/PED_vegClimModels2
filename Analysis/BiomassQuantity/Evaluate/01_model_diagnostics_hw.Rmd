@@ -203,8 +203,9 @@ purer training data) evaluated on the full dataset. This is optimistic
 since it includes the training data, but shows overall model behavior.
 
 ```{r final-model-metrics}
-metrics_df <- cv_metrics_df(dat_full) |> 
-  mutate(value = signif(value, 3))
+metrics_df <- cv_metrics_df(dat_full) |>
+  # N not rounded
+  mutate(value = if_else(metric == "N", value, signif(value, 3)))
 
 knitr::kable(metrics_df, caption = "Final model error on full dataset")
 ```
